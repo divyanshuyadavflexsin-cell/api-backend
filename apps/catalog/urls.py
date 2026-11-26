@@ -1,0 +1,43 @@
+from django.urls import path
+
+from . import attribute_views as views
+from . import category_views, menu_views, product_views, value_views
+
+urlpatterns = [
+    path("product/attribute/list", views.AttributeListView.as_view()),
+    path("product/attribute/list/<int:attribute_id>", views.AttributeListView.as_view()),
+    path("product/attribute/create", views.AttributeCreateView.as_view()),
+    path("product/attribute/update/<int:attribute_id>", views.AttributeUpdateView.as_view()),
+    path("product/attribute/delete/<int:attribute_id>", views.AttributeDeleteView.as_view()),
+    path("product/attribute/value/list", value_views.AttributeValueListView.as_view()),
+    path("product/attribute/value/create", value_views.AttributeValueCreateView.as_view()),
+    path("product/attribute/value/update/<int:value_id>", value_views.AttributeValueUpdateView.as_view()),
+    path("product/attribute/value/delete/<int:value_id>", value_views.AttributeValueDeleteView.as_view()),
+    path("product/list", product_views.ProductListView.as_view()),
+    path("product/edit", product_views.ProductEditView.as_view()),
+    path("product/save-in-draft", product_views.ProductDraftView.as_view()),
+    path("product/create", product_views.ProductCreateView.as_view()),
+    path("product/update/<int:product_id>", product_views.ProductUpdateView.as_view()),
+    path("product/attribute/unlink", product_views.UnlinkAttributeView.as_view()),
+    path("category/attributes", product_views.CategoryAttributesView.as_view()),
+    path("discount/type/list", product_views.DiscountTypesView.as_view()),
+    path("get_category", category_views.CategorySearchView.as_view()),
+    path("product/inventory/list", product_views.InventoryListView.as_view()),
+    path("product/inventory/manage", product_views.InventoryManageView.as_view()),
+    path("import/product", product_views.ProductImportView.as_view()),
+    path("product/bulk-upload/template", product_views.BulkTemplateView.as_view()),
+    path("update/product/images", product_views.ProductImagesView.as_view()),
+    path("product/delete/<int:product_id>", product_views.ProductDeleteView.as_view()),
+    path("product/basic/list", value_views.ProductBasicListView.as_view()),
+    path("category/list", category_views.CategoryListView.as_view()),
+    path("category/list/parent", category_views.CategoryChildrenView.as_view()),
+    path("category/list/parent/<int:parent_id>", category_views.CategoryChildrenView.as_view()),
+    path("category/tree", category_views.CategoryTreeView.as_view()),
+    path("dropdown_category", menu_views.DropdownCategoryView.as_view()),
+    path("sidebar_category", menu_views.SidebarCategoryView.as_view()),
+    path("create_update_sidebar_category", menu_views.UpdateMenuCategoriesView.as_view()),
+    path("category/create", category_views.CategoryCreateView.as_view()),
+    path("category/update/<int:category_id>", category_views.CategoryUpdateView.as_view()),
+    path("category/delete/<int:category_id>", category_views.CategoryDeleteView.as_view()),
+    path("category/status/change", category_views.CategoryStatusView.as_view()),
+]

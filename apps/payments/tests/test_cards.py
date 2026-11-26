@@ -1,0 +1,189 @@
+import json
+from types import SimpleNamespace
+
+import pytest
+import stripe
+from rest_framework.test import APIClient
+
+from apps.accounts.models import Role, User
+from apps.authn.tokens import issue_token
+from apps.locations.models import Country
+from apps.payments import payment_gateway
+from apps.payments.payment_gateway import GatewayError, StripeGateway
+from apps.payments.tests.fakes import FakeGateway
+
+pytestmark = pytest.mark.django_db
+URL = "/api/v1/"
+ALL = ["VIEW", "ADD", "EDIT", "DELETE"]
+
+
+@pytest.fixture(autouse=True)
+def fake_gateway(settings, db):
+    Country.objects.create(id=1, name="India")
+    settings.PAYMENT_GATEWAY = "apps.payments.tests.fakes.FakeGateway"
+    settings.STRIPE_PUBLISHABLE_KEY = "pk_test_not_real"
+    FakeGateway.customers, FakeGateway.created = {}, []
+
+
+def person(user_type="supplier", email="v@example.com", actions=ALL, **extra):
+    permission = [
+        {
+            "name": "Payment Methods",
+            "is_checked": True,
+            "permission": [{"name": a, "is_checked": a in actions} for a in ALL],
+        }
+    ]
+    role = Role.objects.create(name=f"r-{email}", guard_name="1", country_id=1, permission=json.dumps(permission))
+    return User.objects.create(
+        email=email, user_type=user_type, status=1, first_name="V", last_name="W", country_id=1, role=role.pk, **extra
+    )
+
+
+def api(who):
+    client = APIClient()
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {issue_token(who)[0]}")
+    return client
+
+
+def card(card_id, last4="4242", default=False):
+    return {
+        "id": card_id,
+        "brand": "visa",
+        "funding": "credit",
+        "last4": last4,
+        "exp_month": 12,
+        "exp_year": 2030,
+        "name": "V W",
+        "default": default,
+    }
+
+
+def test_a_user_with_no_stripe_customer_has_no_cards_and_the_customer_is_made_on_the_first_setup():
+    user = person()
+    assert api(user).get(URL + "get/payment_method").json() == {"status": True, "data": [], "code": 200}
+    body = api(user).get(URL + "payment/setup_intent").json()
+    assert body["status"] is True and body["client_secret"] == "seti_secret_for_cus_1"
+    assert body["publishable_key"] == "pk_test_not_real"
+    user.refresh_from_db()
+    assert user.stripe_customer_id == "cus_1" and FakeGateway.created == ["v@example.com"]
+    api(user).get(URL + "payment/setup_intent")  # the same customer again, not a second one
+    assert FakeGateway.created == ["v@example.com"]
+
+
+def test_cards_are_listed_and_removed_only_from_the_users_own_customer():
+    mine = person(stripe_customer_id="cus_mine")
+    FakeGateway.customers = {"cus_mine": [card("pm_1"), card("pm_2", "1111", True)], "cus_other": [card("pm_x")]}
+    listed = api(mine).get(URL + "get/payment_method").json()["data"]
+    assert [(c["id"], c["last4"], c["default"]) for c in listed] == [("pm_1", "4242", False), ("pm_2", "1111", True)]
+    # somebody else's card cannot be removed (Laravel detached whatever id it was given)
+    refused = api(mine).post(URL + "payment_method/remove", {"payment_method": "pm_x"}, format="json").json()
+    assert refused == {"status": False, "message": "Payment method not found.", "code": 200}
+    assert len(FakeGateway.customers["cus_other"]) == 1
+    done = api(mine).post(URL + "payment_method/remove", {"payment_method": "pm_1"}, format="json").json()
+    assert done["status"] is True and [c["id"] for c in FakeGateway.customers["cus_mine"]] == ["pm_2"]
+    assert api(mine).post(URL + "payment_method/remove", {}, format="json").json()["message"] == (
+        "The payment method field is required."
+    )
+    assert (
+        api(person(email="new@example.com"))
+        .post(URL + "payment_method/remove", {"payment_method": "pm_2"}, format="json")
+        .json()["message"]
+        == "Payment method not found."
+    )
+
+
+def test_the_card_endpoints_need_the_permission_and_a_panel_user():
+    viewer = person(actions=["VIEW"], email="view@example.com")
+    assert api(viewer).get(URL + "get/payment_method").status_code == 200
+    assert api(viewer).get(URL + "payment/setup_intent").status_code == 403  # adding a card needs ADD
+    assert api(person(user_type="user", email="cust@example.com")).get(URL + "get/payment_method").status_code == 403
+    assert (
+        api(User.objects.create(email="n@e.com", user_type="supplier", status=1, country_id=1))
+        .get(URL + "get/payment_method")
+        .status_code
+        == 403
+    )  # no role, no permission
+    assert APIClient().get(URL + "get/payment_method").status_code == 401
+
+
+class FakeStripe:
+    """Just enough of `stripe.StripeClient` for the gateway."""
+
+    def __init__(self, card_owner="cus_1", fail=None):
+        self.detached = []
+        self.fail = fail
+        outer = self
+        self.v1 = SimpleNamespace(
+            customers=SimpleNamespace(
+                retrieve=lambda cid: SimpleNamespace(
+                    deleted=False, invoice_settings=SimpleNamespace(default_payment_method="pm_1")
+                ),
+                create=lambda params: SimpleNamespace(id="cus_new"),
+            ),
+            payment_methods=SimpleNamespace(
+                retrieve=lambda pid: SimpleNamespace(customer=card_owner),
+                detach=lambda pid: outer.detached.append(pid),
+                list=lambda params: SimpleNamespace(
+                    data=[
+                        SimpleNamespace(
+                            id="pm_1",
+                            card=SimpleNamespace(
+                                brand="visa", funding="credit", last4="4242", exp_month=1, exp_year=2031
+                            ),
+                            billing_details=SimpleNamespace(name="V W"),
+                        )
+                    ]
+                ),
+            ),
+            setup_intents=SimpleNamespace(create=lambda params: SimpleNamespace(client_secret="seti_x")),
+        )
+
+
+def gateway(settings, **kwargs):
+    settings.STRIPE_SECRET_KEY = "sk_test_not_real"
+    g = StripeGateway()
+    g.client = FakeStripe(**kwargs)
+    return g
+
+
+def test_the_stripe_gateway_maps_cards_checks_the_owner_and_hides_stripe_errors(settings):
+    g = gateway(settings)
+    assert g.list_cards("cus_1") == [
+        {
+            "id": "pm_1",
+            "brand": "visa",
+            "funding": "credit",
+            "last4": "4242",
+            "exp_month": 1,
+            "exp_year": 2031,
+            "name": "V W",
+            "default": True,
+        }
+    ]
+    assert g.ensure_customer("cus_1", "a@b.c") == "cus_1" and g.ensure_customer(None, "a@b.c") == "cus_new"
+    assert g.create_setup_intent("cus_1") == "seti_x"
+    g.detach_card("cus_1", "pm_1")
+    assert g.client.detached == ["pm_1"]
+    with pytest.raises(GatewayError, match="not found"):
+        gateway(settings, card_owner="cus_other").detach_card("cus_1", "pm_1")  # not this customer's card
+
+    def explode(params):
+        raise stripe.APIConnectionError("secret details about the network")
+
+    broken = gateway(settings)
+    broken.client.v1.setup_intents.create = explode
+    with pytest.raises(GatewayError) as caught:
+        broken.create_setup_intent("cus_1")
+    assert str(caught.value) == "The payment service is not available. Please try again later."
+
+
+def test_without_a_stripe_key_the_cards_say_payments_are_not_set_up(settings):
+    settings.STRIPE_SECRET_KEY = ""
+    settings.PAYMENT_GATEWAY = "apps.payments.payment_gateway.StripeGateway"
+    user = person(stripe_customer_id="cus_1")
+    assert api(user).get(URL + "get/payment_method").json() == {
+        "status": False,
+        "message": "Payments are not set up yet.",
+        "code": 200,
+    }
+    assert payment_gateway.get_gateway is not None

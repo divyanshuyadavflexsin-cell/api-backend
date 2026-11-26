@@ -1,0 +1,226 @@
+import json
+
+import pytest
+from rest_framework.test import APIClient
+
+from apps.accounts.models import Role, StaffMember, User
+from apps.accounts.role_catalog import ADMIN_MODULES, OTHER_MODULES
+from apps.authn.tokens import issue_token
+from apps.locations.models import Country, Language
+
+pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture(autouse=True)
+def countries(db):
+    Country.objects.create(id=1, name="India")
+    Country.objects.create(id=2, name="Panama")
+    Language.objects.create(id=1, language_name="English", language_code="en", sort_order=1)
+
+
+def user(user_type="admin", email="a@example.com", role=None, first="Ann"):
+    return User.objects.create(
+        email=email, user_type=user_type, status=1, first_name=first, last_name="X", country_id=1, role=role
+    )
+
+
+def api(who):
+    client = APIClient()
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {issue_token(who)[0]}")
+    return client
+
+
+def perm(catalog=None, **modules):
+    """A role's permission text: {"Product": ["VIEW", "ADD"]} switches those on. The list an admin is offered
+    differs from everyone else's, so a test that acts as the admin passes `catalog=ADMIN_MODULES`."""
+    out = []
+    for name, actions in (catalog or OTHER_MODULES).items():
+        on = modules.get(name, [])
+        out.append(
+            {"name": name, "is_checked": bool(on), "permission": [{"name": a, "is_checked": a in on} for a in actions]}
+        )
+    return out
+
+
+def supplier_with(**modules):
+    role = Role.objects.create(name="r", guard_name="1", country_id=1, permission=json.dumps(perm(**modules)))
+    return user("supplier", "s@example.com", role=role.pk, first="Sam")
+
+
+def test_the_server_gives_the_permission_template(db):
+    admin = api(user())
+    names = [m["name"] for m in admin.get("/api/v1/permission").json()["records"]]
+    assert names == list(ADMIN_MODULES)
+    sup = api(supplier_with(**{"Role management": ["ADD", "EDIT", "VIEW"]}))
+    records = sup.get("/api/v1/permission").json()["records"]
+    assert [m["name"] for m in records] == list(OTHER_MODULES) and not any(m["is_checked"] for m in records)
+
+
+def test_create_list_update_delete(db):
+    admin = api(user())
+    body = {"name": "Manager", "permission": json.dumps(perm(ADMIN_MODULES, Product=["VIEW"]))}
+    assert admin.post("/api/v1/role/create", body, format="json").json() == {
+        "status": True,
+        "message": "Role created successfully.",
+        "code": 200,
+    }
+    role = Role.objects.get(name="Manager")
+    assert role.country_id == 1 and role.guard_name.isdigit()
+
+    rows = admin.get("/api/v1/roles").json()
+    assert rows["paginate"] == [{"total_records": 1, "current_page_records": 1}]
+    first = rows["Roles"][0]
+    assert first["name"] == "Manager" and first["guard_name"] == "Ann X"
+    assert [m["name"] for m in first["permission"] if m["is_checked"]] == ["Product"]
+    assert admin.get(f"/api/v1/roles/{role.pk}").json()["Roles"][0]["id"] == role.pk
+
+    upd = {
+        "name": "Manager 2",
+        "permission": perm(ADMIN_MODULES, Product=["VIEW", "EDIT"], Store=["VIEW"]),
+    }  # a list works as well as text
+    assert admin.post(f"/api/v1/role/update/{role.pk}", upd, format="json").json()["status"] is True
+    role.refresh_from_db()
+    saved = {m["name"]: [a["name"] for a in m["permission"] if a["is_checked"]] for m in json.loads(role.permission)}
+    assert role.name == "Manager 2" and sorted(saved["Product"]) == ["EDIT", "VIEW"]
+    assert saved["Store"] == ["VIEW"]
+    assert admin.delete(f"/api/v1/role/delete/{role.pk}").json() == {
+        "status": True,
+        "message": "Role has been deleted.",
+        "code": 200,
+    }
+    assert not Role.objects.filter(pk=role.pk).exists()
+
+
+def test_validation(db):
+    admin = api(user())
+    ok_perm = json.dumps(perm(ADMIN_MODULES))
+    assert (
+        admin.post("/api/v1/role/create", {"permission": ok_perm}, format="json").json()["message"]
+        == "The name field is required."
+    )
+    assert (
+        admin.post("/api/v1/role/create", {"name": "x", "permission": "{not json"}, format="json").json()["message"]
+        == "The permission field must be valid."
+    )
+    bad = [{"name": "Nuclear Codes", "is_checked": True, "permission": []}]
+    assert (
+        admin.post("/api/v1/role/create", {"name": "x", "permission": bad}, format="json").json()["message"]
+        == "Unknown permission module 'Nuclear Codes'."
+    )
+    bad = [{"name": "Product", "is_checked": True, "permission": [{"name": "FLY", "is_checked": True}]}]
+    assert (
+        admin.post("/api/v1/role/create", {"name": "x", "permission": bad}, format="json").json()["message"]
+        == "Unknown action 'FLY' for 'Product'."
+    )
+    admin.post("/api/v1/role/create", {"name": "Dup", "permission": ok_perm}, format="json")
+    again = admin.post("/api/v1/role/create", {"name": "dup", "permission": ok_perm}, format="json").json()
+    assert again == {"status": False, "message": "The role name you have chosen already exists", "code": 200}
+
+
+def test_nobody_can_give_a_permission_they_do_not_have(db):
+    sup = supplier_with(**{"Role management": ["ADD", "EDIT", "VIEW"], "Product": ["VIEW"]})
+    client = api(sup)
+    fine = {"name": "Viewer", "permission": perm(Product=["VIEW"])}
+    assert client.post("/api/v1/role/create", fine, format="json").json()["status"] is True
+    greedy = {"name": "Greedy", "permission": perm(Product=["VIEW", "DELETE"])}
+    assert (
+        client.post("/api/v1/role/create", greedy, format="json").json()["message"]
+        == "You cannot give a permission you do not have: Product DELETE."
+    )
+    store = {"name": "Greedy", "permission": perm(Store=["VIEW"])}
+    assert "Store" in client.post("/api/v1/role/create", store, format="json").json()["message"]
+    assert not Role.objects.filter(name="Greedy").exists()
+
+
+def test_a_user_cannot_edit_or_delete_someone_elses_role_or_their_own(db):
+    """Laravel let anyone change any role, so a staff member could give their own role every permission."""
+    boss = user("supplier", "boss@example.com", first="Boss")
+    others = Role.objects.create(
+        name="Theirs", guard_name=str(boss.pk), country_id=1, permission=json.dumps(perm(Product=["VIEW"]))
+    )
+    me = supplier_with(**{"Role management": ["ADD", "EDIT", "VIEW", "DELETE"], "Product": ["VIEW"]})
+    client = api(me)
+    body = {"name": "Mine now", "permission": perm(Product=["VIEW"])}
+    assert client.post(f"/api/v1/role/update/{others.pk}", body, format="json").json()["message"] == "Role not found."
+    assert client.delete(f"/api/v1/role/delete/{others.pk}").json()["message"] == "Role not found."
+    assert client.get(f"/api/v1/roles/{others.pk}").json()["Roles"] == []  # not even visible
+    # their own role: editing it cannot add anything they do not hold
+    mine = Role.objects.get(pk=me.role)
+    assert mine.guard_name == "1"  # created by the admin, not by them
+    escalate = {"name": "r", "permission": perm(Product=["VIEW", "DELETE"])}
+    assert client.post(f"/api/v1/role/update/{mine.pk}", escalate, format="json").json()["message"] == "Role not found."
+    others.refresh_from_db()
+    assert others.name == "Theirs"
+
+
+def test_built_in_roles_cannot_be_changed(db):
+    builtin = Role.objects.create(
+        name="supplier", guard_name="", country_id=1, permission=json.dumps(perm(ADMIN_MODULES))
+    )
+    admin = api(user())
+    assert (
+        admin.post(
+            f"/api/v1/role/update/{builtin.pk}", {"name": "x", "permission": perm(ADMIN_MODULES)}, format="json"
+        ).json()["message"]
+        == "Role not found."
+    )
+    assert admin.delete(f"/api/v1/role/delete/{builtin.pk}").json()["message"] == "Role not found."
+    assert admin.get("/api/v1/roles").json()["Roles"] == []
+
+
+def test_a_role_in_use_cannot_be_deleted(db):
+    admin_user = user()
+    role = Role.objects.create(
+        name="Used", guard_name=str(admin_user.pk), country_id=1, permission=json.dumps(perm(ADMIN_MODULES))
+    )
+    user("staff", "st@example.com", role=role.pk)
+    res = api(admin_user).delete(f"/api/v1/role/delete/{role.pk}").json()
+    assert (
+        res["status"] is False and "given to 1 user(s)" in res["message"] and Role.objects.filter(pk=role.pk).exists()
+    )
+
+
+def test_list_filters_and_sorting(db):
+    admin = user()
+    for name in ("Banana", "Apple"):
+        Role.objects.create(
+            name=name, guard_name=str(admin.pk), country_id=1, permission=json.dumps(perm(ADMIN_MODULES))
+        )
+    Role.objects.create(
+        name="Other country", guard_name=str(admin.pk), country_id=2, permission=json.dumps(perm(ADMIN_MODULES))
+    )
+    client = api(admin)
+    names = lambda q: [r["name"] for r in client.get(f"/api/v1/roles?{q}").json()["Roles"]]  # noqa: E731
+    assert names("orderby=name&orderto=asc") == ["Apple", "Banana"]
+    assert names("keyword=ban") == ["Banana"]
+    assert names("keyword=Ann") == ["Apple", "Banana"] or names("keyword=Ann") == [
+        "Banana",
+        "Apple",
+    ]  # the creator's name
+    assert client.get("/api/v1/roles", HTTP_COUNTRY_ID="2").json()["Roles"][0]["name"] == "Other country"
+    assert names("orderby=name;drop") == ["Apple", "Banana"]  # unknown column: newest first (Apple was made last)
+
+
+def test_staff_see_their_own_and_their_creators_roles(db):
+    boss = user("supplier", "boss@example.com", first="Boss")
+    staff = user("staff", "st@example.com", first="Stu")
+    StaffMember.objects.create(user=staff, language_id=1, created_by=boss.pk)
+    staff.role = Role.objects.create(
+        name="Staff role",
+        guard_name=str(boss.pk),
+        country_id=1,
+        permission=json.dumps(perm(**{"Role management": ["VIEW"]})),
+    ).pk
+    staff.save()
+    Role.objects.create(name="Strangers", guard_name="999", country_id=1, permission=json.dumps(perm()))
+    assert [r["name"] for r in api(staff).get("/api/v1/roles").json()["Roles"]] == ["Staff role"]
+
+
+def test_permissions_are_enforced(db):
+    viewer = supplier_with(**{"Role management": ["VIEW"]})
+    client = api(viewer)
+    assert client.get("/api/v1/roles").json()["status"] is True
+    assert client.post("/api/v1/role/create", {"name": "x", "permission": perm()}, format="json").status_code == 403
+    assert client.delete("/api/v1/role/delete/1").status_code == 403
+    assert client.get("/api/v1/permission").status_code == 403
+    assert api(user("user", "c@example.com")).get("/api/v1/roles").status_code == 403

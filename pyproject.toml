@@ -1,0 +1,22 @@
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+extend-exclude = [".venv", "migrations"]
+
+[tool.ruff.lint]
+# E/F: errors, I: import order, B: bugbear, UP: modern syntax, DJ: Django, S: security checks
+select = ["E", "F", "I", "B", "UP", "DJ", "S"]
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**" = ["S101", "S105", "S106", "S107", "E501"]  # asserts and fake secrets are fine in tests
+"apps/*/models.py" = ["DJ001", "DJ008", "E501"]  # generated from the legacy schema: NULL strings kept for compatibility, no __str__
+"tools/**" = ["E501"]
+"apps/common/legacy_import/**" = ["E501"]  # long explanatory messages
+"apps/common/management/**" = ["E501"]  # one-off developer scripts and generated data
+"config/settings/dev.py" = ["S105"]  # intentional dev-only key; prod.py has no default
+"config/settings/test.py" = ["S105"]
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "config.settings.test"
+python_files = ["test_*.py"]
+testpaths = ["apps"]

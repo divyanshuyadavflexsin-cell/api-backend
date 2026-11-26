@@ -1,0 +1,13 @@
+Django>=5.2,<5.3
+djangorestframework
+drf-spectacular
+django-environ
+gunicorn
+psycopg[binary]>=3.2
+PyJWT
+bcrypt
+user-agents
+Pillow
+openpyxl
+stripe
+nh3

@@ -1,0 +1,141 @@
+"""Settings shared by every environment. Anything secret or environment-specific comes from env vars."""
+
+from pathlib import Path
+
+import environ
+
+BASE_DIR = Path(__file__).resolve().parent.parent.parent
+
+env = environ.Env()
+env_file = BASE_DIR / ".env"
+if env_file.exists():
+    environ.Env.read_env(env_file)
+
+DEBUG = env.bool("DEBUG", default=False)
+# SECRET_KEY is set per environment (dev default, test fixed, prod required from the environment).
+ALLOWED_HOSTS = env.list("ALLOWED_HOSTS", default=[])
+
+INSTALLED_APPS = [
+    "django.contrib.contenttypes",
+    "django.contrib.auth",
+    "rest_framework",
+    "drf_spectacular",
+    "apps.common",
+    "apps.authn",
+    "apps.uploads",
+    # Domain apps. Their models are generated from the legacy database: see tools/legacy_schema/.
+    "apps.accounts",
+    "apps.vendors",
+    "apps.locations",
+    "apps.catalog",
+    "apps.orders",
+    "apps.payments",
+    "apps.subscriptions",
+    "apps.shopping",
+    "apps.promotions",
+    "apps.cms",
+    "apps.dashboard",
+    "apps.mailing",
+    "apps.chat",
+    "apps.notifications",
+    "apps.configuration",
+]
+
+# enforce: deny what a user's role does not allow. audit: let it through but log "WOULD DENY" (rollout only).
+POLICY_MODE = env("POLICY_MODE", default="enforce")
+
+# A 10 MB picture is about 13.4 MB as base64 text. Django's default (2.5 MB) would refuse it with an error page.
+DATA_UPLOAD_MAX_MEMORY_SIZE = 16 * 1024 * 1024
+
+# Access tokens last this long (Laravel: 1 year by default, 1 week with remember_me).
+ACCESS_TOKEN_DAYS = env.int("ACCESS_TOKEN_DAYS", default=7)
+# Public base URL of uploaded files, used to build image links in API responses.
+# Files uploaded through the API (task B7). Served by the web server in production, by Django in development.
+UPLOAD_ROOT = BASE_DIR / "media" / "images"
+UPLOAD_DIR_NAME = "uploads"
+# Mail. Development prints emails in the console; production sets EMAIL_URL (smtp://user:pass@host:587).
+EMAIL_CONFIG = env.email_url("EMAIL_URL", default="consolemail://")
+vars().update(EMAIL_CONFIG)
+DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", default="Pantheia <no-reply@pantheia.com>")
+# Where the admin panel is, for the links in the mails it sends (a new staff member is sent to set a password there)
+ADMIN_URL = env("ADMIN_URL", default="http://localhost:3000")
+# The customer site: a vendor asked for more information is sent to its sign up page to correct the application
+STOREFRONT_URL = env("STOREFRONT_URL", default="http://localhost:3001")
+# The role a vendor gets when it is approved and has none. Laravel set role 137 ("Vendors Role") on EVERY status change,
+# which also wiped a role an admin had given the vendor; now only an approved vendor with no role gets it.
+VENDOR_DEFAULT_ROLE_ID = env.int("VENDOR_DEFAULT_ROLE_ID", default=137)
+
+# Cards are kept by Stripe. Laravel read the secret key from the `general_settings` table; here it is an environment
+# variable like every other secret. Without it the card endpoints answer "payments are not set up".
+# The Laravel names (STRIPE_SECRET, STRIPE_KEY) are read too, so an existing .env keeps working.
+STRIPE_SECRET_KEY = env("STRIPE_SECRET_KEY", default=env("STRIPE_SECRET", default=""))
+# The publishable key is public by design (the browser needs it); the admin gets it from the setup answer, so the
+# Next.js app does not need its own copy.
+STRIPE_PUBLISHABLE_KEY = env("STRIPE_PUBLISHABLE_KEY", default=env("STRIPE_KEY", default=""))
+PAYMENT_GATEWAY = "apps.payments.payment_gateway.StripeGateway"
+PUBLIC_FILES_BASE_URL = env("PUBLIC_FILES_BASE_URL", default="http://localhost:8000")
+
+# One table for every kind of user (admin, vendor, staff, sub-admin, customer), as in the legacy database.
+AUTH_USER_MODEL = "accounts.User"
+
+MIDDLEWARE = [
+    "django.middleware.security.SecurityMiddleware",
+    "django.middleware.common.CommonMiddleware",
+    "apps.authn.middleware.PolicyGateMiddleware",
+]
+
+# Only needed to render the API docs page (drf-spectacular's Swagger UI template).
+TEMPLATES = [
+    {
+        "BACKEND": "django.template.backends.django.DjangoTemplates",
+        "DIRS": [],
+        "APP_DIRS": True,
+        "OPTIONS": {"context_processors": ["django.template.context_processors.request"]},
+    }
+]
+
+ROOT_URLCONF = "config.urls"
+WSGI_APPLICATION = "config.wsgi.application"
+ASGI_APPLICATION = "config.asgi.application"
+
+# The Laravel API has no trailing slashes (`login`, `product/list`). Keep URLs identical.
+APPEND_SLASH = False
+
+# PostgreSQL only. No default on purpose: a missing DATABASE_URL must fail loudly.
+DATABASES = {"default": env.db("DATABASE_URL")}
+DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+
+LANGUAGE_CODE = "en"
+TIME_ZONE = "UTC"
+USE_I18N = True
+USE_TZ = True
+
+REST_FRAMEWORK = {
+    "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
+    "DEFAULT_PARSER_CLASSES": [
+        "rest_framework.parsers.JSONParser",
+        "rest_framework.parsers.MultiPartParser",
+        "rest_framework.parsers.FormParser",
+    ],
+    # Secure by default: an endpoint is private unless it says otherwise.
+    "DEFAULT_PERMISSION_CLASSES": ["apps.authn.permissions.PolicyPermission"],
+    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+    "EXCEPTION_HANDLER": "apps.common.api.exception_handler",
+    "DEFAULT_AUTHENTICATION_CLASSES": ["apps.authn.authentication.BearerTokenAuthentication"],
+    "DEFAULT_THROTTLE_RATES": {"login": "10/min", "password": "10/min"},
+}
+
+SPECTACULAR_SETTINGS = {
+    "TITLE": "Theia API",
+    "DESCRIPTION": "Admin API. Replaces the Laravel backend and keeps its response shapes.",
+    "VERSION": "1.0.0",
+    "SERVE_INCLUDE_SCHEMA": False,
+}
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {"plain": {"format": "%(asctime)s %(levelname)s %(name)s: %(message)s"}},
+    "handlers": {"console": {"class": "logging.StreamHandler", "formatter": "plain"}},
+    "root": {"handlers": ["console"], "level": env("LOG_LEVEL", default="INFO")},
+}
