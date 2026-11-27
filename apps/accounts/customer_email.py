@@ -13,8 +13,10 @@ from datetime import timedelta
 from django.conf import settings
 from django.core.cache import cache
 from django.core.mail import send_mail
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
+
+from apps.common.attempts import bump
 
 from .customer_scopes import customers_visible_to
 from .models import User, UserToken
@@ -98,16 +100,36 @@ def send_code(customer: User, email: str, language: str = "en") -> None:
 
 def request_change(*, actor, country_id: int, customer_id, email: str, language: str = "en") -> None:
     """Asks for a code for an address (the edit form does this itself when the email is changed)."""
-    customer = _customer(actor, country_id, customer_id)
+    _request(_customer(actor, country_id, customer_id), email, language)
+
+
+def _request(customer: User, email: str, language: str) -> None:
     if not is_change(customer, email):
         raise PersonError("This mail is already verified and saved to your account.")
     check_available(customer, email)
     send_code(customer, email, language)
 
 
+def request_own_change(customer: User, email: str, language: str = "en") -> None:
+    """The shopper changes THEIR OWN email (storefront profile): same rules, no admin scope involved.
+
+    At most five codes an hour per account, so the form cannot be used to flood an inbox."""
+    if bump(f"email-change-sends:{customer.pk}", 3600) > 5:
+        raise PersonError("Too many codes were requested. Please try again later.")
+    _request(customer, email, language)
+
+
 def confirm_change(*, actor, country_id: int, customer_id, email: str, code: str, language: str = "en") -> None:
     """Sets the new email if the code is the one sent to exactly that address, and signs the customer out."""
-    customer = _customer(actor, country_id, customer_id)
+    _confirm(_customer(actor, country_id, customer_id), email, code, language)
+
+
+def confirm_own_change(customer: User, email: str, code: str, language: str = "en") -> None:
+    """The shopper confirms the new email of THEIR OWN account. The `id` the page sends is not used."""
+    _confirm(customer, email, code, language)
+
+
+def _confirm(customer: User, email: str, code: str, language: str) -> None:
     email = (email or "").strip().lower()
     row = UserToken.objects.filter(user=customer, token_type=TOKEN_TYPE).order_by("-id").first()
     if row is None or not email:
@@ -115,18 +137,20 @@ def confirm_change(*, actor, country_id: int, customer_id, email: str, code: str
     if timezone.now() > row.valid_to:
         raise PersonError("Your OTP has expired.")
     if not hmac.compare_digest(row.token or "", _digest(customer.pk, email, (code or "").strip())):
-        wrong = cache.get(_attempts_key(customer.pk), 0) + 1
-        cache.set(_attempts_key(customer.pk), wrong, timeout=CODE_MINUTES * 60)
+        wrong = bump(_attempts_key(customer.pk), CODE_MINUTES * 60)
         if wrong >= MAX_WRONG_CODES:
             row.delete()  # five wrong guesses: a new code must be asked for
             raise PersonError("Too many wrong codes. Please ask for a new code.")
         raise PersonError("Something went with your details.")
     check_available(customer, email)
     old = customer.email
-    with transaction.atomic():
-        customer.email, customer.updated_at = email, timezone.now()
-        customer.save(update_fields=["email", "updated_at"])
-        UserToken.objects.filter(user=customer, token_type=TOKEN_TYPE).delete()
+    try:
+        with transaction.atomic():
+            customer.email, customer.updated_at = email, timezone.now()
+            customer.save(update_fields=["email", "updated_at"])
+            UserToken.objects.filter(user=customer, token_type=TOKEN_TYPE).delete()
+    except IntegrityError:  # somebody took the address between the check and the save
+        raise PersonError("This mail is already Taken.") from None
     cache.delete(_attempts_key(customer.pk))
     sign_out(customer)  # the email is how they sign in: the old sessions end
     text = TEXT.get(language, TEXT["en"])

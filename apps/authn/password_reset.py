@@ -1,3 +1,4 @@
+# ruff: noqa: E501
 """Forgot, verify and reset password (Laravel `send_forget_password_token`, `verify_otp` and `reset_password`).
 
 The Laravel flow had two holes. `reset_password` only asked for a `user_id` and a new password: it never checked that
@@ -20,10 +21,12 @@ from django.core.mail import send_mail
 from django.utils import timezone
 
 from apps.accounts.models import User, UserToken
+from apps.common.attempts import bump
 
 from .models import AccessToken
 
 CODE_MINUTES = 15
+CODE_COOLDOWN_SECONDS = 60
 MAX_WRONG_CODES = 5
 TOKEN_TYPE = "forgot_token"  # noqa: S105 (the name of a kind of token, not a password)
 
@@ -36,6 +39,16 @@ TEXT = {
         ),
         "done_subject": "Your password has been changed!",
         "done_body": "Hello {name},\n\nYour password was just changed. If this was not you, contact support at once.",
+        "signup_subject": "User Signup",
+        "signup_body": (
+            "Hello {name},\n\nWelcome! Your verification code is {code}. It is valid for {minutes} minutes.\n"
+            "If you did not create this account, ignore this email."
+        ),
+        "verify_subject": "Verify it's you!",
+        "verify_body": (
+            "Hello {name},\n\nYour verification code is {code}. It is valid for {minutes} minutes.\n"
+            "If you did not ask for it, ignore this email."
+        ),
     },
     "es": {
         "code_subject": "¡Vamos a restablecer tu contraseña!",
@@ -46,6 +59,16 @@ TEXT = {
         "done_subject": "¡Tu contraseña ha sido cambiada!",
         "done_body": (
             "Hola {name},\n\nTu contraseña acaba de cambiar. Si no fuiste tú, contacta con soporte de inmediato."
+        ),
+        "signup_subject": "Registro de usuario",
+        "signup_body": (
+            "Hola {name},\n\n¡Bienvenido! Tu código de verificación es {code}. Es válido durante {minutes} minutos.\n"
+            "Si no creaste esta cuenta, ignora este correo."
+        ),
+        "verify_subject": "¡Verifica tu identidad!",
+        "verify_body": (
+            "Hola {name},\n\nTu código de verificación es {code}. Es válido durante {minutes} minutos.\n"
+            "Si no lo pediste, ignora este correo."
         ),
     },
 }
@@ -65,14 +88,26 @@ def _text(language: str) -> dict[str, str]:
 
 
 def _name(user: User) -> str:
-    return user.first_name or user.email
+    """The name for the greeting. It is typed by the customer at sign-up, so line breaks and length are removed."""
+    cleaned = " ".join((user.first_name or "").split())[:60]
+    return cleaned or user.email
 
 
-def request_code(email: str, language: str = "en") -> None:
-    """Emails a new code to a registered address (an older code stops working)."""
+PURPOSES = {"reset": "code", "signup": "signup", "verify": "verify"}  # which e-mail text a code is sent with
+
+
+def request_code(email: str, language: str = "en", purpose: str = "reset") -> str:
+    """Emails a new code to a registered address (an older code stops working).
+
+    The same code serves password reset, sign-up confirmation and "verify it's you" (Laravel kept them all in one
+    token kind too); only the e-mail wording differs."""
     user = User.objects.filter(email__iexact=email, is_deleted=False).first()
     if user is None:
         raise ResetError("This email is not registered with us.")
+    if bump(f"code-requested:{user.pk}", CODE_COOLDOWN_SECONDS) > 1:
+        # one code a minute per account: otherwise anyone can keep killing a pending code, mail-bomb an inbox, or
+        # take four fresh guesses at every new code
+        raise ResetError("Please wait a minute before asking for another code.")
     code = f"{secrets.randbelow(900000) + 100000}"
     UserToken.objects.filter(user=user, token_type=TOKEN_TYPE).delete()
     now = timezone.now()
@@ -86,12 +121,14 @@ def request_code(email: str, language: str = "en") -> None:
     )
     cache.delete(_attempts_key(user.pk))
     text = _text(language)
+    kind = PURPOSES.get(purpose, "code")
     send_mail(
-        text["code_subject"],
-        text["code_body"].format(name=_name(user), code=code, minutes=CODE_MINUTES),
+        text[f"{kind}_subject"],
+        text[f"{kind}_body"].format(name=_name(user), code=code, minutes=CODE_MINUTES),
         settings.DEFAULT_FROM_EMAIL,
         [user.email],
     )
+    return code
 
 
 def _attempts_key(user_id: int) -> str:
@@ -103,14 +140,16 @@ def verify_code(email: str, code: str) -> tuple[User, str]:
     user = User.objects.filter(email__iexact=email, is_deleted=False).first()
     row = UserToken.objects.filter(user=user, token_type=TOKEN_TYPE).order_by("-id").first() if user else None
     if user is None or row is None or row.is_verified:
-        raise ResetError("The Code is incorrect.")
+        raise ResetError(
+            "Your otp does not match."
+        )  # the same words as a wrong code: no hint whether the address exists
     if timezone.now() > row.valid_to:
         raise ResetError("Your OTP has expired.")
     if not hmac.compare_digest(row.token or "", _digest(code.strip())):
-        wrong = cache.get(_attempts_key(user.pk), 0) + 1
-        cache.set(_attempts_key(user.pk), wrong, timeout=CODE_MINUTES * 60)
+        wrong = bump(_attempts_key(user.pk), CODE_MINUTES * 60)
         if wrong >= MAX_WRONG_CODES:
             row.delete()  # five wrong guesses: the code is dead, a new one must be asked for
+            cache.delete(f"code-requested:{user.pk}")  # ... and may be asked for at once
             raise ResetError("Too many wrong codes. Please ask for a new code.")
         raise ResetError("Your otp does not match.")
     secret = secrets.token_urlsafe(32)

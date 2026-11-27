@@ -1,13 +1,23 @@
 from django.urls import path
 
-from . import customer_views, role_views, staff_views, subadmin_views
+from . import customer_views, role_views, shopper_views, staff_views, subadmin_views
 
 urlpatterns = [
+    # Customer storefront
+    path("user_login", shopper_views.ShopperLoginView.as_view()),
+    path("user_signup", shopper_views.ShopperSignupView.as_view()),
+    path("verify_email", shopper_views.VerifyEmailView.as_view()),
+    path("my_profile", shopper_views.MyProfileView.as_view()),
+    path("edit_profile", shopper_views.EditProfileView.as_view()),
+    path("upload/profile-image", shopper_views.ProfileImageUploadView.as_view()),
+    path("send_otp", shopper_views.SendOtpView.as_view()),
+    path("verify_mobile_otp", shopper_views.VerifyMobileOtpView.as_view()),
+    path("profile-edit-status", shopper_views.ProfileEditStatusView.as_view()),
     path("users", customer_views.CustomerListView.as_view()),
     path("users/<str:kind>", customer_views.CustomerListView.as_view()),
     path("user/update/<int:customer_id>", customer_views.CustomerUpdateView.as_view()),
     path("user/send/otp", customer_views.CustomerEmailCodeView.as_view()),
-    path("user/verify/otp", customer_views.CustomerEmailConfirmView.as_view()),
+    path("user/verify/otp", shopper_views.OwnEmailConfirmView.as_view()),
     path("user/status/update", customer_views.CustomerStatusView.as_view()),
     path("user/delete/<int:customer_id>", customer_views.CustomerDeleteView.as_view()),
     path("subadmin/list", subadmin_views.SubadminListView.as_view()),

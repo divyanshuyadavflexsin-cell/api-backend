@@ -53,3 +53,85 @@ def read_attribute_choices(raw: str | None) -> list[tuple[int, int]]:
 
 def write_attribute_choices(pairs: list[tuple[int, int]]) -> str:
     return json.dumps([{"attr_id": a, "attribute_value_id": v} for a, v in pairs])
+
+
+class _Unreadable(ValueError):
+    pass
+
+
+def read_php_value(raw: str | bytes | None, *, default=None):
+    """Any PHP-serialized array of numbers, strings, booleans and nested arrays (or JSON) as Python data.
+
+    Reviews keep `image`, `video` and `feature_rating` like this. Laravel called `unserialize()` on the column, which
+    builds OBJECTS from `O:` text: a column that holds hostile data becomes code execution. Objects are refused here
+    (`default` is returned), as is anything malformed. A PHP array with keys 0..n-1 becomes a list, other arrays dicts.
+    """
+    if raw is None:
+        return default
+    data = raw if isinstance(raw, bytes) else str(raw).encode("utf-8", "surrogatepass")
+    text = data.strip()
+    if not text:
+        return default
+    if text[:1] in (b"[", b"{"):
+        try:
+            import json
+
+            return json.loads(text)
+        except (ValueError, RecursionError):
+            return default
+    try:
+        value, end = _parse(text, 0, depth=0)
+    except (_Unreadable, IndexError, ValueError, OverflowError, RecursionError):
+        return default
+    return value if end == len(text) else default
+
+
+def _until(data: bytes, pos: int, stop: bytes) -> tuple[bytes, int]:
+    end = data.index(stop, pos)
+    return data[pos:end], end + 1
+
+
+def _parse(data: bytes, pos: int, *, depth: int):
+    if depth > 20:
+        raise _Unreadable("too deep")
+    kind = data[pos : pos + 1]
+    if kind == b"N":
+        if data[pos : pos + 2] != b"N;":
+            raise _Unreadable("bad null")
+        return None, pos + 2
+    if data[pos + 1 : pos + 2] != b":":
+        raise _Unreadable("bad type")
+    pos += 2
+    if kind == b"i":
+        number, pos = _until(data, pos, b";")
+        return int(number), pos
+    if kind == b"d":
+        number, pos = _until(data, pos, b";")
+        return float(number), pos
+    if kind == b"b":
+        flag, pos = _until(data, pos, b";")
+        return flag == b"1", pos
+    if kind == b"s":
+        size, pos = _until(data, pos, b":")
+        length = int(size)
+        if length < 0 or data[pos : pos + 1] != b'"' or data[pos + 1 + length : pos + 3 + length] != b'";':
+            raise _Unreadable("bad string")
+        return data[pos + 1 : pos + 1 + length].decode("utf-8", "replace"), pos + 3 + length
+    if kind == b"a":
+        size, pos = _until(data, pos, b":")
+        count = int(size)
+        if count < 0 or count > 10_000 or data[pos : pos + 1] != b"{":
+            raise _Unreadable("bad array")
+        pos += 1
+        items = []
+        for _ in range(count):
+            key, pos = _parse(data, pos, depth=depth + 1)
+            item, pos = _parse(data, pos, depth=depth + 1)
+            items.append((key, item))
+        if data[pos : pos + 1] != b"}":
+            raise _Unreadable("bad array end")
+        keys = [k for k, _ in items]
+        if keys == list(range(len(items))):
+            return [v for _, v in items], pos + 1
+        return {str(k): v for k, v in items}, pos + 1
+    raise _Unreadable("objects and unknown types are refused")

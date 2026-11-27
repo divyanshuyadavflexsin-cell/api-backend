@@ -32,6 +32,7 @@ def post(path, body, **kw):
 
 
 def asked_code(person) -> str:
+    cache.delete(f"code-requested:{person.pk}")  # the one-code-a-minute rule is tested on its own
     assert post("forget_password", {"email": person.email}).json()["status"] is True
     return re.search(r"code is (\d{6})", mail.outbox[-1].body).group(1)
 
@@ -92,8 +93,8 @@ def test_five_wrong_codes_burn_the_code(person):
         == "Too many wrong codes. Please ask for a new code."
     )
     assert (
-        post("verify_otp", {"email": person.email, "otp": code}).json()["message"] == "The Code is incorrect."
-    )  # even the right one is dead
+        post("verify_otp", {"email": person.email, "otp": code}).json()["message"] == "Your otp does not match."
+    )  # even the right one is dead (and the words are the same as for an unknown address)
 
 
 def test_a_code_expires_and_a_new_one_replaces_the_old(person):
