@@ -57,3 +57,4 @@ API docs (dev only): `/api/docs`. Schema: `/api/schema`.
 - Responses keep the Laravel envelope (`status`, `message`, `code`, ...).
 - Per app: `models`, `selectors` (reads), `services` (writes and business rules), `serializers`, thin `views`, `urls`, `tests`.
 - Settings: `dev` has a throwaway key, `test` is fixed, `prod` has no defaults and refuses to start without `SECRET_KEY` and `ALLOWED_HOSTS`.
+
