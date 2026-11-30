@@ -149,6 +149,12 @@ CACHES = {"default": env.cache("CACHE_URL", default="locmemcache://")}
 # screen must send it). Leave False once the storefront sends the token.
 RESET_TOKEN_OPTIONAL = env.bool("RESET_TOKEN_OPTIONAL", default=False)
 
+# Compatibility switch for the OLD Angular cart page: for a guest it calls update-cart-quantity and delete-cart-item
+# WITHOUT the guest's unique_id (Laravel found the cart by its number alone, so any visitor could change or delete any
+# guest cart). True = accept that again, for guest carts only, by cart number. False = the unique_id is required (safe;
+# the page must send it: one field on two calls). Leave False once the storefront sends it.
+GUEST_CART_BY_NUMBER = env.bool("GUEST_CART_BY_NUMBER", default=False)
+
 # Text messages (OTP). Console gateway logs only; set the Twilio values in .env and SMS_GATEWAY in production.
 SMS_GATEWAY = env("SMS_GATEWAY", default="apps.notifications.sms.ConsoleSmsGateway")
 TWILIO_SID = env("TWILIO_SID", default="")

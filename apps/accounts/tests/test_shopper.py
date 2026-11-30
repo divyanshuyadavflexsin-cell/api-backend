@@ -239,8 +239,8 @@ def test_login_merges_the_guest_cart_and_lists_and_ignores_a_fake_guest_id(world
         "status"
     ]
     assert CartItem.objects.get(cart=mine).quantity == 3  # the same product with the same choices: quantities added
-    guest.refresh_from_db()
-    assert guest.user_id == me.pk and guest.unique_id is None and not TempCartItem.objects.filter(cart=guest).exists()
+    assert not Cart.objects.filter(pk=guest.pk).exists()  # its only line was added to the twin: no empty cart is left
+    assert not TempCartItem.objects.filter(cart_id=guest.pk).exists()
     guest_list.refresh_from_db()
     assert guest_list.user_id == me.pk and guest_list.is_primary == 0  # one primary list per shopper
     assert ShoppingListProduct.objects.get(shopping_list=guest_list).user_id == me.pk
