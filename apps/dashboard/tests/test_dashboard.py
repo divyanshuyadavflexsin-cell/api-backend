@@ -142,3 +142,11 @@ def test_only_an_admin_gets_the_vendor_filter_list(world):
     product(world, "Mine", vera)
     assert [v["id"] for v in api(admin).get(URL + "vendor/list-by-country").json()["records"]] == [vera.pk]
     assert api(vera).get(URL + "vendor/list-by-country").json()["records"] == []
+
+
+def test_the_vendor_filter_lists_every_vendor_of_the_country_even_one_without_a_store_yet(world):
+    admin, with_store = person("admin", "a@e.com"), person("supplier", "v@e.com")
+    no_store, abroad = person("supplier", "n@e.com"), person("supplier", "p@e.com", country=2)
+    product(world, "Mine", with_store)
+    ids = [v["id"] for v in api(admin).get(URL + "vendor/list-by-country").json()["records"]]
+    assert set(ids) == {with_store.pk, no_store.pk} and abroad.pk not in ids
