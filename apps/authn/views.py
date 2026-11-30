@@ -10,6 +10,7 @@ from user_agents import parse as parse_user_agent
 from apps.accounts.models import User, UserAgentInfo, UserDevice
 from apps.common.api import fail, ok
 
+from .authentication import account_is_active
 from .payload import login_payload
 from .policy import AUTHENTICATED, PUBLIC
 from .tokens import issue_token
@@ -58,8 +59,7 @@ class LoginView(APIView):
             return fail("Account is inactive or deleted. Please contact support.")
         if not user.check_password(password):
             return fail(BAD_LOGIN)
-        allowed = (1, 2) if user.user_type == "supplier" else (1,)
-        if user.status not in allowed:
+        if not account_is_active(user):
             return fail("Account isn't active. Please contact support.")
 
         agent = parse_user_agent(request.headers.get("user-agent", ""))

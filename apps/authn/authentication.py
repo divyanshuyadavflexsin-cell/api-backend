@@ -3,6 +3,12 @@ from rest_framework import authentication, exceptions
 from .tokens import read_token
 
 
+def account_is_active(user) -> bool:
+    """May this account use the panel? One rule for signing in and for every later request (a token must not outlive
+    the account being switched off: Laravel kept it working until the token ended). Vendors keep status 2 as well."""
+    return user.status in ((1, 2) if user.user_type == "supplier" else (1,))
+
+
 class BearerTokenAuthentication(authentication.BaseAuthentication):
     """`Authorization: Bearer <token>`, the same header the Laravel API used."""
 
@@ -17,6 +23,8 @@ class BearerTokenAuthentication(authentication.BaseAuthentication):
         stored = read_token(header[1].decode())
         if stored is None or stored.user.is_deleted:
             raise exceptions.AuthenticationFailed("Unauthenticated.")
+        if not account_is_active(stored.user):
+            raise exceptions.AuthenticationFailed("Account isn't active. Please contact support.")
         return stored.user, stored
 
     def authenticate_header(self, request):
