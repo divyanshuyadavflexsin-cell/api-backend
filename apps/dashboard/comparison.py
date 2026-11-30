@@ -44,7 +44,7 @@ METRICS = (
 )
 MAX_PERIODS = 2
 MAX_VENDOR_LINES = 10  # the most vendors drawn as a line each
-DEFAULT_VENDOR_LINES = 5  # when none are picked: the five that sold the most
+DEFAULT_VENDOR_LINES = 5  # when none are picked: five lines, the biggest sellers first
 MAX_DAYS = 366
 MAX_MONTHS = 60
 TREE_DEPTH = 6  # how many levels of subcategories a category filter reaches
@@ -334,16 +334,17 @@ def _one_period(
 
 def _vendor_lines(spans: list, country_id: int) -> list[list[int]]:
     """The vendors each period draws a line for, as the Laravel dashboard did: the vendors picked for the period, else
-    the ones picked for the other, else the five that sold the most
-    (or the first five active ones when nothing sold). Every period draws the same ones when it can."""
+    the ones picked for the other, else five: the ones that sold the most,
+    then the first active vendors to make up the five. Every period draws the same ones when it can."""
     picked = [list(filters.vendor_ids)[:MAX_VENDOR_LINES] for _f, _l, filters, _i in spans]
     fallback = next((p for p in picked if p), None)
     if fallback is None:
         sellers = _top_vendors(
             [_in_window(items, first, last) for first, last, _f, items in spans], DEFAULT_VENDOR_LINES
         )
-        # Nobody sold anything: still draw some vendors, so the legend is not empty.
-        fallback = sellers or _first_vendors(country_id, DEFAULT_VENDOR_LINES)
+        # Fewer than five sold: the first active vendors fill the rest, so there are always five lines as before.
+        others = [v for v in _first_vendors(country_id, DEFAULT_VENDOR_LINES + len(sellers)) if v not in sellers]
+        fallback = (sellers + others)[:DEFAULT_VENDOR_LINES]
     return [p or fallback for p in picked]
 
 

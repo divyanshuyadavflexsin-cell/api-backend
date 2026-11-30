@@ -232,9 +232,11 @@ def test_a_picked_vendor_gets_a_line_even_when_they_sold_nothing_and_both_period
     picked = {**march, "filters": {"vendor_ids": [quiet.pk, vera.pk]}}
     assert lines_of(client, [picked]) == [[quiet.pk, vera.pk]]  # the quiet one is there, with zeros
 
-    # none picked: the vendors that sold, the most first, the same ones in both periods (April has no sales)
+    # none picked: the vendors that sold (the most first), then the first active ones, the same in both periods
     april = {"from": "2026-04-01", "to": "2026-04-30"}
-    assert lines_of(client, [march, april]) == [[wes.pk, vera.pk]] * 2
+    assert (
+        lines_of(client, [march, april]) == [[wes.pk, vera.pk, quiet.pk]] * 2
+    )  # the one who sold nothing makes up the numbers
     # nobody sold in the period: the first active vendors, so the legend is not empty
     assert lines_of(client, [{"from": "2025-01-01", "to": "2025-01-31"}]) == [[vera.pk, wes.pk, quiet.pk]]
     # one period picked: the other draws those too
