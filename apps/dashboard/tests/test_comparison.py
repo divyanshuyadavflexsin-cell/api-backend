@@ -251,3 +251,18 @@ def test_with_no_vendors_picked_at_most_five_of_the_vendors_that_sold_are_drawn_
     lines = lines_of(api(admin), [{"from": "2026-03-01", "to": "2026-03-31"}])[0]
     sold = list(User.objects.filter(user_type="supplier").order_by("-id").values_list("pk", flat=True))
     assert lines == sold[:5]  # the dearer the item the more the vendor sold, and later vendors sold dearer items
+
+
+def test_many_products_come_back_as_the_biggest_ten_and_others_and_two_with_one_name_stay_apart(world):
+    admin, a = person("admin", "a@e.com"), person("user", "a1@e.com")
+    vera = person("supplier", "v@e.com")
+    made = [product(world, "Same name" if n >= 12 else f"P{n}", vera) for n in range(14)]
+    place(world, a, [(p, 1, str(10 + n)) for n, p in enumerate(made)], when(2026, 3, 2), "C1")
+
+    body = compare(api(admin), ("2026-03-01", "2026-03-31", {}))
+    rows = body["records"]["periods"][0]["breakdowns"]["product"]
+    assert len(rows) == 11 and rows[-1]["label"] == "Others"  # the ten biggest, then the other four together
+    assert [r["label"] for r in rows[:2]] == ["Same name", "Same name"]  # two products, two rows
+    assert rows[0]["sales"] == 23.0 and rows[-1]["sales"] == 10 + 11 + 12 + 13
+    assert round(sum(r["sales"] for r in rows), 2) == body["records"]["periods"][0]["totals"]["total_sales"]
+    assert sum(r["orders"] for r in rows[:-1]) == 10 * 1 and rows[-1]["orders"] == 1  # Others counts orders once
