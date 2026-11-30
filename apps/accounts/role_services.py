@@ -130,6 +130,22 @@ def role_for_change(user, role_id: int) -> Role | None:
     return None
 
 
+NOT_YOURS = (
+    "You can only change roles you created. This role belongs to someone else: ask the person who created it, or an "
+    "administrator."
+)
+
+
+def refusal_for(user, role_id: int, country_id: int | None = None) -> str:
+    """Why a change was refused. A role the user can see but did not create says so; any other id stays "not found"
+    (it must not tell a stranger which role ids exist)."""
+    seen = Role.objects.filter(pk=role_id).exclude(guard_name="")
+    owners = owner_ids_visible_to(user)
+    if owners is not None:
+        seen = seen.filter(guard_name__in=[str(i) for i in owners])
+    return NOT_YOURS if seen.exists() else "Role not found."
+
+
 @transaction.atomic
 def update_role(*, user, role_id: int, name: str, permission) -> Role | None:
     role = role_for_change(user, role_id)

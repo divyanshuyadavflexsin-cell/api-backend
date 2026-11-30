@@ -45,7 +45,7 @@ def list_roles(*, user, country_id: int, params: ListParams, role_id: int | None
         str(u.pk): f"{u.first_name or ''} {u.last_name or ''}".strip()
         for u in User.objects.filter(pk__in=[int(r.guard_name) for r in page if r.guard_name.isdigit()])
     }
-    return [_record(r, owners) for r in page], total
+    return [_record(r, owners, user) for r in page], total
 
 
 def _permission(raw: str | None) -> list:
@@ -56,12 +56,14 @@ def _permission(raw: str | None) -> list:
     return data if isinstance(data, list) else []
 
 
-def _record(role: Role, owners: dict[str, str]) -> dict:
+def _record(role: Role, owners: dict[str, str], user) -> dict:
     return {
         "id": role.pk,
         "name": role.name,
         "guard_name": owners.get(role.guard_name, ""),
         "created_by": int(role.guard_name) if role.guard_name.isdigit() else None,
+        # May THIS user change or delete it? (An admin any role that has an owner; anyone else only their own.)
+        "editable": bool(role.guard_name) and (user.user_type == "admin" or role.guard_name == str(user.pk)),
         "country_id": role.country_id,
         "permission": _permission(role.permission),
         "created_at": laravel_datetime(role.created_at),
