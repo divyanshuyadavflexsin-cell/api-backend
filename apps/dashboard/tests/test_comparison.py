@@ -198,7 +198,7 @@ def test_an_admin_can_ask_for_a_line_for_each_vendor_and_the_lines_add_up_to_the
     body = {"granularity": "day", "split_by_vendor": True, "periods": [{"from": "2026-03-01", "to": "2026-03-03"}]}
     period = api(admin).post(URL + "vendor/sales-comparison", body, format="json").json()["records"]["periods"][0]
     lines = period["vendor_series"]
-    assert [line["vendor_id"] for line in lines] == [wes.pk, vera.pk]  # the one with the most sales first
+    assert [line["vendor_id"] for line in lines] == [vera.pk, wes.pk]  # by vendor id
     assert all(len(line["points"]) == 3 for line in lines)
     for i, combined in enumerate(period["points"]):
         assert round(sum(line["points"][i]["total_sales"] for line in lines), 2) == combined["total_sales"]
@@ -232,17 +232,18 @@ def test_a_picked_vendor_gets_a_line_even_when_they_sold_nothing_and_both_period
     picked = {**march, "filters": {"vendor_ids": [quiet.pk, vera.pk]}}
     assert lines_of(client, [picked]) == [[quiet.pk, vera.pk]]  # the quiet one is there, with zeros
 
-    # none picked: the vendors with the most sales, the same ones for the other period, which has no sales
+    # none picked: the first active vendors by id (the quiet one too), the same ones in both periods
     april = {"from": "2026-04-01", "to": "2026-04-30"}
-    assert lines_of(client, [march, april]) == [[wes.pk, vera.pk], [wes.pk, vera.pk]]
+    assert lines_of(client, [march, april]) == [[vera.pk, wes.pk, quiet.pk]] * 2
     # one period picked: the other draws those too
     assert lines_of(client, [picked, april]) == [[quiet.pk, vera.pk], [quiet.pk, vera.pk]]
 
 
-def test_with_no_vendors_picked_at_most_five_lines_are_drawn(world):
+def test_with_no_vendors_picked_the_first_five_active_vendors_are_drawn_whether_or_not_they_sold(world):
     admin, a = person("admin", "a@e.com"), person("user", "a1@e.com")
     for n in range(7):
         seller = person("supplier", f"s{n}@e.com")
         place(world, a, [(product(world, f"P{n}", seller), 1, str(10 + n))], when(2026, 3, 2), f"C{n}")
     lines = lines_of(api(admin), [{"from": "2026-03-01", "to": "2026-03-31"}])[0]
-    assert len(lines) == 5
+    ids = list(User.objects.filter(user_type="supplier").order_by("id").values_list("pk", flat=True))
+    assert lines == ids[:5]
