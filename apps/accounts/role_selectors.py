@@ -7,7 +7,7 @@ from django.db.models import Q, QuerySet
 
 from apps.common.api import ListParams, laravel_datetime
 
-from .models import Role, User
+from .models import Role, StaffMember, Subadmin, User
 from .role_catalog import catalog_for, template
 from .role_services import owner_ids_visible_to
 
@@ -20,14 +20,35 @@ def role_queryset(*, user, country_id: int) -> QuerySet:
     return qs if owners is None else qs.filter(guard_name__in=[str(i) for i in owners])
 
 
+def _full(first, last) -> str:
+    return f"{first or ''} {last or ''}".strip()
+
+
+def person_names(user_ids: list[int]) -> dict[str, str]:
+    """The name of each person, by user id. An admin or a vendor keeps it on the user, but a staff member or a sub admin
+    on their own record (the user row has no name), so those are read from there."""
+    names = {str(u.pk): _full(u.first_name, u.last_name) for u in User.objects.filter(pk__in=user_ids)}
+    for model in (StaffMember, Subadmin):
+        for row in model.objects.filter(user_id__in=user_ids, is_deleted=False).order_by("id"):
+            if not names.get(str(row.user_id)):
+                names[str(row.user_id)] = _full(row.first_name, row.last_name)
+    return names
+
+
+def owner_ids_named(keyword: str) -> list[str]:
+    """The ids of the people whose name contains the keyword (for searching roles by who created them)."""
+    ids: set[int] = set(User.objects.filter(first_name__icontains=keyword).values_list("pk", flat=True))
+    for model in (StaffMember, Subadmin):
+        ids |= set(model.objects.filter(first_name__icontains=keyword).values_list("user_id", flat=True))
+    return [str(i) for i in ids]
+
+
 def list_roles(*, user, country_id: int, params: ListParams, role_id: int | None = None) -> tuple[list[dict], int]:
     qs = role_queryset(user=user, country_id=country_id)
     if role_id:
         qs = qs.filter(pk=role_id)
     if params.keyword:
-        owner_matches = [
-            str(pk) for pk in User.objects.filter(first_name__icontains=params.keyword).values_list("pk", flat=True)
-        ]
+        owner_matches = owner_ids_named(params.keyword)
         qs = qs.filter(Q(name__icontains=params.keyword) | Q(guard_name__in=owner_matches))
     total = qs.count()
     if params.order_by == "createdby":
@@ -41,10 +62,7 @@ def list_roles(*, user, country_id: int, params: ListParams, role_id: int | None
             params.offset : params.offset + params.per_page
         ]
     )
-    owners = {
-        str(u.pk): f"{u.first_name or ''} {u.last_name or ''}".strip()
-        for u in User.objects.filter(pk__in=[int(r.guard_name) for r in page if r.guard_name.isdigit()])
-    }
+    owners = person_names([int(r.guard_name) for r in page if r.guard_name.isdigit()])
     return [_record(r, owners, user) for r in page], total
 
 

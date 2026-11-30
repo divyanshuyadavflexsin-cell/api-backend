@@ -261,3 +261,26 @@ def test_a_staff_member_with_role_access_is_told_why_they_cannot_change_the_admi
     assert client.delete(f"/api/v1/role/delete/{hidden.pk}").json()["message"] == "Role not found."
     # the admin sees every role as editable
     assert all(r["editable"] for r in api(admin).get("/api/v1/roles").json()["Roles"])
+
+
+def test_created_by_shows_the_name_of_a_staff_member_who_made_the_role(db):
+    """A staff member's name is on their staff record, not on the user row, so "Created by" must look there."""
+    admin = user(first="Ann")
+    staff = user("staff", "dy@example.com", first="")
+    User.objects.filter(pk=staff.pk).update(first_name=None, last_name=None)
+    StaffMember.objects.create(user=staff, language_id=1, created_by=admin.pk, first_name="Dee", last_name="Why")
+    role = Role.objects.create(
+        name="dy role",
+        guard_name=str(admin.pk),
+        country_id=1,
+        permission=json.dumps(perm(**{"Role management": ["ADD", "VIEW"], "Product": ["VIEW"]})),
+    )
+    User.objects.filter(pk=staff.pk).update(role=role.pk)
+    client = api(staff)
+    client.post("/api/v1/role/create", {"name": "mine", "permission": perm(Product=["VIEW"])}, format="json")
+
+    rows = {r["name"]: r for r in client.get("/api/v1/roles").json()["Roles"]}
+    assert rows["mine"]["guard_name"] == "Dee Why"  # was empty
+    assert rows["dy role"]["guard_name"] == "Ann X"  # the admin's own name, from the user row
+    found = [r["name"] for r in client.get("/api/v1/roles?keyword=Dee").json()["Roles"]]
+    assert found == ["mine"]  # searching by the creator's name finds it too
