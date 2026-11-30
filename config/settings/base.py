@@ -53,10 +53,27 @@ ACCESS_TOKEN_DAYS = env.int("ACCESS_TOKEN_DAYS", default=7)
 # Files uploaded through the API (task B7). Served by the web server in production, by Django in development.
 UPLOAD_ROOT = BASE_DIR / "media" / "images"
 UPLOAD_DIR_NAME = "uploads"
-# Mail. Development prints emails in the console; production sets EMAIL_URL (smtp://user:pass@host:587).
-EMAIL_CONFIG = env.email_url("EMAIL_URL", default="consolemail://")
-vars().update(EMAIL_CONFIG)
-DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", default="Pantheia <no-reply@pantheia.com>")
+# Mail. Either EMAIL_URL (smtp://user:pass@host:587), or the MAIL_* names the Laravel .env used (MAIL_HOST, MAIL_PORT,
+# MAIL_USERNAME, MAIL_PASSWORD, MAIL_ENCRYPTION), so an existing .env keeps working. With neither, development prints
+# the emails in the console.
+if env("EMAIL_URL", default=""):
+    vars().update(env.email_url("EMAIL_URL"))
+elif env("MAIL_HOST", default=""):
+    EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
+    EMAIL_HOST = env("MAIL_HOST")
+    EMAIL_PORT = env.int("MAIL_PORT", default=587)
+    EMAIL_HOST_USER = env("MAIL_USERNAME", default="")
+    EMAIL_HOST_PASSWORD = env("MAIL_PASSWORD", default="")
+    _encryption = env("MAIL_ENCRYPTION", default="tls").strip().lower()
+    EMAIL_USE_SSL = _encryption == "ssl"
+    EMAIL_USE_TLS = _encryption in ("tls", "starttls")
+    EMAIL_TIMEOUT = 20  # a mail server that does not answer must not hold a request for ever
+else:
+    EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
+_mail_from = env("MAIL_EMAIL_ADDRESS", default="")
+DEFAULT_FROM_EMAIL = env(
+    "DEFAULT_FROM_EMAIL", default=f"Pantheia <{_mail_from}>" if _mail_from else "Pantheia <no-reply@pantheia.com>"
+)
 # Where the admin panel is, for the links in the mails it sends (a new staff member is sent to set a password there)
 ADMIN_URL = env("ADMIN_URL", default="http://localhost:3000")
 # The customer site: a vendor asked for more information is sent to its sign up page to correct the application
