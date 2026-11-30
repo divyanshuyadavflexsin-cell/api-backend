@@ -43,7 +43,8 @@ METRICS = (
     ("cancelled_units", "Cancelled Units"),
 )
 MAX_PERIODS = 2
-MAX_VENDOR_LINES = 10  # the vendors drawn as a line each (the ones with the most sales)
+MAX_VENDOR_LINES = 10  # the most vendors drawn as a line each
+DEFAULT_VENDOR_LINES = 5  # when none are picked: the five with the most sales
 MAX_DAYS = 366
 MAX_MONTHS = 60
 TREE_DEPTH = 6  # how many levels of subcategories a category filter reaches
@@ -228,22 +229,45 @@ def _sums() -> dict:
     }
 
 
-def _vendor_series(items: QuerySet, keys: list[date], granularity: str) -> list[dict]:
-    """The same points for each vendor on their own (the top vendors by sales), so a chart can draw a line for each."""
+def _in_window(items: QuerySet, first: date, last: date) -> QuerySet:
+    tz = timezone.get_current_timezone()
+    start = timezone.make_aware(datetime.combine(first, time.min), tz)
+    end = timezone.make_aware(datetime.combine(last + timedelta(days=1), time.min), tz)
+    return items.filter(order__created_at__gte=start, order__created_at__lt=end)
+
+
+def _top_vendors(windows: list[QuerySet], count: int) -> list[int]:
+    """The vendors with the most sales over all the periods together (so every period draws the same vendors)."""
+    totals: dict[int, float] = {}
+    for items in windows:
+        rows = (
+            items.filter(SOLD)
+            .annotate(vendor=F("product__store__created_by"))
+            .order_by()
+            .values("vendor")
+            .annotate(sales=Sum("price"))
+        )
+        for r in rows:
+            totals[r["vendor"]] = totals.get(r["vendor"], 0) + _number(r["sales"])
+    return sorted(totals, key=lambda v: (-totals[v], v))[:count]
+
+
+def _vendor_series(items: QuerySet, keys: list[date], granularity: str, vendor_ids: list[int]) -> list[dict]:
+    """The same points for each of the given vendors on their own (zeros for one that sold nothing), one line each."""
     bucket = TruncDate("order__created_at") if granularity == "day" else TruncMonth("order__created_at")
     rows = (
-        items.annotate(vendor=F("product__store__created_by"), bucket=bucket)
+        items.filter(product__store__created_by__in=vendor_ids)
+        .annotate(vendor=F("product__store__created_by"), bucket=bucket)
         .order_by()
         .values("vendor", "bucket")
         .annotate(**_sums())
     )
-    per_vendor: dict[int, dict] = {}
+    per_vendor: dict[int, dict] = {v: {} for v in vendor_ids}
     for r in rows:
         key = r["bucket"].date() if isinstance(r["bucket"], datetime) else r["bucket"]
-        per_vendor.setdefault(r["vendor"], {})[key] = r
-    ranked = sorted(per_vendor, key=lambda v: -sum(_number(r["sales"]) for r in per_vendor[v].values()))
+        per_vendor[r["vendor"]][key] = r
     names = dict(
-        User.objects.filter(pk__in=ranked[:MAX_VENDOR_LINES]).values_list(
+        User.objects.filter(pk__in=vendor_ids).values_list(
             "pk", Concat("first_name", Value(" "), "last_name", output_field=CharField())
         )
     )
@@ -259,7 +283,7 @@ def _vendor_series(items: QuerySet, keys: list[date], granularity: str) -> list[
                 for k in keys
             ],
         }
-        for v in ranked[:MAX_VENDOR_LINES]
+        for v in vendor_ids
     ]
 
 
@@ -272,12 +296,9 @@ def _one_period(
     *,
     language_id: int,
     by_vendor: bool,
-    split_vendors: bool,
+    vendor_lines: list[int],
 ) -> dict:
-    tz = timezone.get_current_timezone()
-    start = timezone.make_aware(datetime.combine(first, time.min), tz)
-    end = timezone.make_aware(datetime.combine(last + timedelta(days=1), time.min), tz)
-    items = items.filter(order__created_at__gte=start, order__created_at__lt=end)
+    items = _in_window(items, first, last)
     bucket = TruncDate("order__created_at") if granularity == "day" else TruncMonth("order__created_at")
     rows = {
         (r["bucket"].date() if isinstance(r["bucket"], datetime) else r["bucket"]): r
@@ -297,9 +318,21 @@ def _one_period(
             items.filter(SOLD), language_id=language_id, today=timezone.localdate(), by_vendor=by_vendor
         ),
     }
-    if split_vendors:
-        period["vendor_series"] = _vendor_series(items, _keys(first, last, granularity), granularity)
+    if vendor_lines:
+        period["vendor_series"] = _vendor_series(items, _keys(first, last, granularity), granularity, vendor_lines)
     return period
+
+
+def _vendor_lines(spans: list) -> list[list[int]]:
+    """The vendors each period draws a line for, as the Laravel dashboard did: the vendors picked for the period, else
+    the ones picked for the other, else the few with the most sales. Every period draws the same ones when it can."""
+    picked = [list(filters.vendor_ids)[:MAX_VENDOR_LINES] for _f, _l, filters, _i in spans]
+    fallback = next((p for p in picked if p), None)
+    if fallback is None:
+        fallback = _top_vendors(
+            [_in_window(items, first, last) for first, last, _f, items in spans], DEFAULT_VENDOR_LINES
+        )
+    return [p or fallback for p in picked]
 
 
 def compare(
@@ -311,23 +344,26 @@ def compare(
         raise ComparisonError(f"Send one or two periods (at most {MAX_PERIODS}).")
     visible = order_items_visible_to(user, country_id)
     sees_all = user.user_type in ("admin", "sub_admin")
-    result = []
-    for index, period in enumerate(periods, 1):
+    spans = []
+    for period in periods:
         period = period if isinstance(period, dict) else {}
+        filters = parse_filters(period.get("filters"))
         first, last = window(period.get("from"), period.get("to"), granularity)
-        items = restrict(visible, parse_filters(period.get("filters")), country_id)
-        result.append(
-            _one_period(
-                index,
-                items,
-                first,
-                last,
-                granularity,
-                language_id=language_id,
-                by_vendor=sees_all,
-                split_vendors=sees_all and split_by_vendor,
-            )
+        spans.append((first, last, filters, restrict(visible, filters, country_id)))
+    lines = _vendor_lines(spans) if sees_all and split_by_vendor else [[] for _ in spans]
+    result = [
+        _one_period(
+            index,
+            items,
+            first,
+            last,
+            granularity,
+            language_id=language_id,
+            by_vendor=sees_all,
+            vendor_lines=lines[index - 1],
         )
+        for index, (first, last, _filters, items) in enumerate(spans, 1)
+    ]
     scope = "All vendors" if sees_all else "Your store only"
     return {
         "granularity": granularity,
