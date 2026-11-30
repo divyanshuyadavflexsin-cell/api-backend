@@ -343,13 +343,16 @@ def home_rows(*, country_id: int, language_id: int, stores: list[NearbyStore], s
         return build_cards(rows, language_id=language_id, shopper=shopper)
 
     new_releases = cards(list(ordered(base, "latest")[:HOME_ROW_SIZE]))
+    rated = by_ids(base, top_rated_ids(base, language_id, HOME_ROW_SIZE))
+    sold = by_ids(base, top_selling_ids(base, HOME_ROW_SIZE))
     return {
         "new_releases": new_releases,
-        "top_rated": cards(by_ids(base, top_rated_ids(base, language_id, HOME_ROW_SIZE))),
+        # Laravel's fallbacks when the shop has no reviews / no orders yet: the newest / the most viewed products
+        "top_rated": cards(rated or list(ordered(base, "latest")[:HOME_ROW_SIZE])),
         "most_viewed": cards(list(ordered(base, "viewed")[:HOME_ROW_SIZE])),
         "recommended": cards(recommended(base, keyword.split(","), HOME_ROW_SIZE)),
         "limited_time_deals": new_releases,  # Laravel showed the same list under both names
-        "top_sellers": cards(by_ids(base, top_selling_ids(base, HOME_ROW_SIZE))),
+        "top_sellers": cards(sold or list(ordered(base, "viewed")[:HOME_ROW_SIZE])),
     }
 
 

@@ -600,7 +600,7 @@ def test_address_create_list_default_update_delete(world):
             "day": "Monday",
             "opening_time": "09:00:00",
             "closing_time": "17:30:00",
-            "status": "true",
+            "status": True,
         }
     ]
 
@@ -911,3 +911,98 @@ def test_duplicate_device_and_agent_rows_from_old_data_do_not_break_login(world)
 def test_profile_picture_name_with_a_trailing_newline_is_refused(world):
     assert shopper_services.own_picture("uploads/a\n.png") is None
     assert shopper_services.own_picture("uploads/a.png") == ("a.png", "uploads")
+
+
+# ---------------------------------------------------------------- parity with the old API (found by the comparison audit)
+def test_old_app_calling_codes_are_accepted_and_the_first_of_a_list_is_kept(world):
+    for picked, kept in (("+507", "+507"), ("+1-809", "+1-809"), ("+1-809, +1-829, +1-849", "+1-809"), ("44", "44")):
+        cache.clear()
+        email = f"cc{abs(hash(picked))}@example.com"
+        assert post("user_signup", {**SIGNUP, "email": email, "calling_code": picked}).json()["status"] is True
+        assert User.objects.get(email=email).calling_code == kept
+    for bad in ("abc", "+12345", "1-2-3", "+1;DROP"):
+        cache.clear()
+        assert (
+            post("user_signup", {**SIGNUP, "calling_code": bad}).json()["message"] == "The calling code is not valid."
+        )
+    me = shopper()
+    started = post("edit_profile", {"calling_code": "+1-809, +1-829", "mobile": "9876543210"}, signed_in(me)).json()
+    assert started["status"] is True and CaptureGateway.sent[-1][0] == "18099876543210"  # first code + number
+    saved = post("add/self_pickup-address", {**PICKUP, "calling_code": "+1-809, +1-829, +1-849"}, signed_in(me)).json()
+    assert saved["status"] is True and SelfPickup.objects.get(user=me).calling_code == "+1-809"
+
+
+def test_the_old_edit_profile_form_saves_with_the_picture_it_was_given(world):
+    me = shopper()
+    client = signed_in(me)
+    default_icon = get("my_profile", client=client).json()["record"]["profile_image"]
+    for sent in (default_icon, None, "", "http://testserver/uploads/profile/old.png"):
+        body = {"first_name": "Sam", "last_name": "New", "gender": "male", "profile_image": sent}
+        if sent and "old.png" in sent:
+            User.objects.filter(pk=me.pk).update(image_name="old.png", dir_name="")  # a migrated user's own picture
+            body["profile_image"] = get("my_profile", client=client).json()["record"]["profile_image"]
+        assert post("edit_profile", body, client).json()["status"] is True, sent
+    assert User.objects.get(pk=me.pk).last_name == "New"
+    foreign = post(
+        "edit_profile", {"first_name": "A", "last_name": "B", "profile_image": "http://evil.example/x.png"}, client
+    )
+    assert foreign.json()["message"] == "Invalid profile image URL."
+
+
+def test_a_customer_stays_signed_in_on_this_device_after_changing_their_email(world, mailoutbox):
+    me = shopper()
+    client = signed_in(me)
+    other_device = signed_in(me)
+    post("edit_profile", {"email": "new@example.com"}, client)
+    code = code_in(mailoutbox[-1])
+    assert post("user/verify/otp", {"email": "new@example.com", "otp": code}, client).json()["status"] is True
+    assert get("my_profile", client=client).json()["record"]["email"] == "new@example.com"  # this session lives on
+    assert get("my_profile", client=other_device).status_code == 401  # every other session ended
+
+
+def test_mobile_change_by_email_fallback_says_so(world, mailoutbox, settings):
+    class Down:
+        def send(self, to, body):
+            from apps.notifications.sms import SmsError
+
+            raise SmsError("down")
+
+    globals()["Down"] = Down
+    settings.SMS_GATEWAY = f"{__name__}.Down"
+    sent = post("edit_profile", {"calling_code": "+91", "mobile": "9876543210"}, signed_in(shopper())).json()
+    assert sent["message"] == "Your otp has been sent to your email."
+
+
+def test_password_flows_answer_in_spanish_from_the_query_string(world, mailoutbox):
+    shopper("sam@example.com")
+    r = GUEST.post("/api/v1/forget_password?language_code=es", {"email": "sam@example.com"}, format="json").json()
+    assert r["message"] == "Tu OTP se envió a tu correo electrónico." and "Vamos" in mailoutbox[0].subject
+    r = GUEST.post("/api/v1/verify_otp?language_code=es", {"email": "sam@example.com", "otp": "000000"}, format="json")
+    assert r.json()["message"] == "Tu OTP no coincide."
+    r = GUEST.post("/api/v1/reset_password?language_code=es", {"user_id": 1, "password": "x"}, format="json")
+    assert r.json()["message"] == "La contraseña debe tener al menos 8 caracteres."
+
+
+def test_reset_password_token_requirement_and_the_compatibility_switch(world, mailoutbox, settings):
+    me = shopper("sam@example.com")
+    post("forget_password", {"email": me.email})
+    verified = post("verify_otp", {"email": me.email, "otp": code_in(mailoutbox[-1])}).json()
+    old_screen = {"user_id": me.pk, "password": "newpass99", "confirm_password": "newpass99"}  # no reset_token
+    assert post("reset_password", old_screen).json()["message"] == "The reset token field is required."  # safe default
+
+    settings.RESET_TOKEN_OPTIONAL = True
+    other = shopper("other@example.com")
+    assert post("reset_password", {**old_screen, "user_id": other.pk}).json()["message"] == "Something does not match."
+    assert (
+        post("reset_password", {**old_screen, "reset_token": "wrong"}).json()["message"] == "Something does not match."
+    )
+    assert post("reset_password", old_screen).json()["status"] is True  # verified code, no token: accepted
+    assert User.objects.get(pk=me.pk).check_password("newpass99")
+    assert post("reset_password", old_screen).json()["status"] is False  # single use
+    assert verified["reset_token"]
+
+
+def test_change_password_confirmation_message_is_laravels(world):
+    me = shopper()
+    body = {"current_password": "password1", "password": "newpass99", "password_confirmation": "nope1234"}
+    assert post("change_password", body, signed_in(me)).json()["message"] == "The password confirmation does not match."

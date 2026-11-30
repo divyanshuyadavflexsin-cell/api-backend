@@ -156,7 +156,7 @@ def test_change_password_keeps_this_session_and_ends_the_others(person):
     )
     assert (
         client.post("/api/v1/change_password", {**body, "password_confirmation": "x"}, format="json").json()["message"]
-        == "The password confirmation and password must match."
+        == "The password confirmation does not match."
     )
     assert client.post("/api/v1/change_password", body, format="json").json()["status"] is True
     assert client.get("/api/v1/roles").status_code == 200  # still signed in here

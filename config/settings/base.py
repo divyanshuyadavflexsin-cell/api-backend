@@ -143,6 +143,12 @@ REST_FRAMEWORK = {
 # worker), fine for development only. In production set CACHE_URL=redis://host:6379/1 so workers share them.
 CACHES = {"default": env.cache("CACHE_URL", default="locmemcache://")}
 
+# The old Angular "reset password" screen posts only {user_id, password, confirm_password}: it drops the `reset_token`
+# that `verify_otp` now returns. True = accept that, relying on "this account's code was verified in the last 15
+# minutes" (a person who knows the numeric user id could use that window). False = the token is required (safe; the
+# screen must send it). Leave False once the storefront sends the token.
+RESET_TOKEN_OPTIONAL = env.bool("RESET_TOKEN_OPTIONAL", default=False)
+
 # Text messages (OTP). Console gateway logs only; set the Twilio values in .env and SMS_GATEWAY in production.
 SMS_GATEWAY = env("SMS_GATEWAY", default="apps.notifications.sms.ConsoleSmsGateway")
 TWILIO_SID = env("TWILIO_SID", default="")

@@ -218,7 +218,7 @@ class SearchListView(PublicStorefrontView):
 
     def get(self, request):
         keyword = str(value(request, "keyword", "")).strip()[:SEARCH_TEXT_MAX]
-        if len(keyword) < 2:
+        if not keyword:
             return ok(records=[])
         lang, country = language_id(request), country_id(request)
         limit = positive_int(value(request, "limit"), 50, 200)

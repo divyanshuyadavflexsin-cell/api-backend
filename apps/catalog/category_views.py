@@ -114,9 +114,11 @@ class CategorySearchView(APIView):
     def get(self, request):
         q = request.query_params
         limit = int(q["per_page"]) if q.get("per_page", "").isdigit() and int(q["per_page"]) > 0 else 10
+        page = int(q["page"]) if q.get("page", "").isdigit() and 0 < int(q["page"]) <= 100_000 else 1
         ids = {"country_id": country_id_from(request), "language_id": language_id_from(request)}
+        paging = {"limit": limit, "offset": (page - 1) * limit}
         if q.get("type") == "search":
-            records = selectors.search_categories(**ids, keyword=q.get("keyword", ""), limit=limit)
+            records = selectors.search_categories(**ids, keyword=q.get("keyword", ""), **paging)
         else:
-            records = selectors.top_level_categories(**ids, limit=limit)
+            records = selectors.top_level_categories(**ids, **paging)
         return ok(records=records)

@@ -16,6 +16,7 @@ from django.core.mail import send_mail
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
+from apps.authn.models import AccessToken
 from apps.common.attempts import bump
 
 from .customer_scopes import customers_visible_to
@@ -124,12 +125,12 @@ def confirm_change(*, actor, country_id: int, customer_id, email: str, code: str
     _confirm(_customer(actor, country_id, customer_id), email, code, language)
 
 
-def confirm_own_change(customer: User, email: str, code: str, language: str = "en") -> None:
+def confirm_own_change(customer: User, email: str, code: str, language: str = "en", keep_token=None) -> None:
     """The shopper confirms the new email of THEIR OWN account. The `id` the page sends is not used."""
-    _confirm(customer, email, code, language)
+    _confirm(customer, email, code, language, keep_token)
 
 
-def _confirm(customer: User, email: str, code: str, language: str) -> None:
+def _confirm(customer: User, email: str, code: str, language: str, keep_token=None) -> None:
     email = (email or "").strip().lower()
     row = UserToken.objects.filter(user=customer, token_type=TOKEN_TYPE).order_by("-id").first()
     if row is None or not email:
@@ -152,7 +153,12 @@ def _confirm(customer: User, email: str, code: str, language: str) -> None:
     except IntegrityError:  # somebody took the address between the check and the save
         raise PersonError("This mail is already Taken.") from None
     cache.delete(_attempts_key(customer.pk))
-    sign_out(customer)  # the email is how they sign in: the old sessions end
+    if keep_token is None:
+        sign_out(customer)  # the email is how they sign in: the old sessions end
+    else:  # the shopper changing their OWN e-mail stays signed in on this device; every other session ends
+        AccessToken.objects.filter(user=customer, revoked_at__isnull=True).exclude(pk=keep_token.pk).update(
+            revoked_at=timezone.now()
+        )
     text = TEXT.get(language, TEXT["en"])
     send_mail(
         text["done_subject"],

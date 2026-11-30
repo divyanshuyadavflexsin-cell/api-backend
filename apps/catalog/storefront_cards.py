@@ -82,6 +82,7 @@ def build_cards(descriptions: list[ProductDescription], *, language_id: int, sho
             "id": p.pk,
             "product_id": p.pk,
             "product_sku": p.product_sku,
+            "brand": p.brand,
             "slug": d.slug,
             "store_id": p.store_id,
             "language_id": d.language_id,

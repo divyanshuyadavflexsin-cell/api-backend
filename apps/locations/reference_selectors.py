@@ -38,10 +38,21 @@ def states_of(country_id: int, *, keyword: str = "") -> list[dict]:
     ]
 
 
-def account_types(country_id: int) -> list[dict]:
-    """The bank account types of a country (Laravel `get_account_type`)."""
+ACCOUNT_TYPES_ES = {
+    "CURRENT DEPOSITS": "DEPÓSITOS CORRIENTES",
+    "SAVING BANK": "BANCO DE AHORROS",
+    "RECURRING DEPOSITS": "DEPÓSITOS RECURRENTES",
+    "FIXED DEPOSITS": "DEPÓSITOS A PLAZO FIJO",
+    "SAVINGS ACCOUNT": "CUENTA DE AHORROS",
+    "CHECKING ACCOUNT": "CUENTA CORRIENTE",
+}  # Laravel `resources/lang/es/responses.php`
+
+
+def account_types(country_id: int, language: str = "en") -> list[dict]:
+    """The bank account types of a country (Laravel `get_account_type`); the Spanish label is translated, as there."""
     rows = BankAccountType.objects.filter(country_id=country_id, is_deleted=False).order_by("id")
-    return [{"id": r.pk, "type": r.type, "bank_account_type": r.type} for r in rows]
+    shown = (lambda name: ACCOUNT_TYPES_ES.get(name, name)) if language == "es" else (lambda name: name)
+    return [{"id": r.pk, "type": r.type, "bank_account_type": shown(r.type)} for r in rows]
 
 
 def account_type_name(value: str | None) -> str:

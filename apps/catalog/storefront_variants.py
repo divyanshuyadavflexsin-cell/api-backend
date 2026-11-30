@@ -134,6 +134,30 @@ def _best(rows: list, selected: list[int], clicked: int):
     return next((r for r in rows if _holds(r, [clicked])), rows[0])
 
 
+def _has_image(row: ProductAttributeInventory) -> bool:
+    return bool(row.image_name or row.image_data) or bool(_images_of(row.pk))
+
+
+def _best_for_selection(rows: list, country_id: int, selected: list[int]):
+    """The inventory row for the whole selection (Laravel `findBestInventoryForSelection`): the row of the shopper's
+    country (any country when it has none) that holds ALL the picks; else, pick by pick in click order, the row that
+    holds that value, preferring one that has pictures."""
+    chosen = [r for r in rows if r.country_id == country_id] or rows
+    if not chosen or not selected:
+        return None
+    full = next((r for r in chosen if _holds(r, selected)), None)
+    if full:
+        return full
+    for value in selected:
+        partial = [r for r in chosen if _holds(r, [value])]
+        with_image = next((r for r in partial if _has_image(r)), None)
+        if with_image:
+            return with_image
+        if partial:
+            return partial[0]
+    return None
+
+
 def _apply_inventory(payload: dict, pick: Pick, country_id: int, selected: list[int], rows: list) -> None:
     found = _candidates(rows, pick, country_id) or [
         r for r in rows if pick.attribute_value_id in _inventory_values(r)
@@ -215,12 +239,7 @@ def _from_inventory(picks: list[Pick], product: Product, *, language_id: int, co
     rows = _inventory_rows(product.pk, None)
     description = ProductDescription.objects.filter(product_id=product.pk, language_id=language_id).first()
     attrs, values = _names(language_id, {p.attribute_id for p in picks}, {p.attribute_value_id for p in picks})
-    best = _best(
-        [r for r in rows if r.country_id == country_id and _holds(r, selected)]
-        or [r for r in rows if _holds(r, selected)],
-        selected,
-        picks[-1].attribute_value_id,
-    )
+    best = _best_for_selection(rows, country_id, selected)
     records = []
     for pick in picks:
         row = {

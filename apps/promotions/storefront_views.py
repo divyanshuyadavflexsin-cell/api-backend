@@ -27,18 +27,21 @@ class PromosByProductsView(PublicStorefrontView):
         if raw is not None and (not isinstance(raw, list) or not raw):
             return _failed("The product ids must be an array with at least 1 item.")
         items = raw if raw is not None else [data.get("product_id")]
-        ids = [ascii_int(i) for i in items[:MAX_PRODUCTS]]
-        if len(items) > MAX_PRODUCTS or any(i is None or i < 1 for i in ids):
+        ids = [ascii_int(i) for i in items]
+        if any(i is None or i < 1 for i in ids):
             return _failed("The selected product ids are invalid.")
-        ids = list(dict.fromkeys(ids))
+        ids = list(dict.fromkeys(ids))[:MAX_PRODUCTS]  # a longer cart is cut, not refused (a cart is never this long)
 
+        # A cart may hold a product that is no longer on sale: it simply has no offers. It must not hide the offers of
+        # the others (and a draft still reveals nothing: only live products are looked at).
         live = dict(
             Product.objects.filter(
                 pk__in=ids, is_deleted=False, status=True, store__is_deleted=False, store__status=True
             ).values_list("pk", "store_id")
         )
-        if set(ids) - set(live):
-            return _failed("The selected product ids are invalid.")
+        ids = [i for i in ids if i in live]
+        if not ids:
+            return Response({"status": True, "message": "Recurring promo offers fetched successfully", "data": []})
         vendors = list(
             Store.objects.filter(pk__in=set(live.values()))
             .exclude(created_by=0)

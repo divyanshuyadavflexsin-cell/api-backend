@@ -19,7 +19,7 @@ from .person_input import GENDERS, PersonInputError
 
 MIN_PASSWORD = 8
 MAX_PASSWORD = 128  # hashing a megabyte password is a cheap way to burn CPU
-_CALLING_CODE = re.compile(r"^\+?[0-9]{1,4}$")
+_CALLING_CODE = re.compile(r"^\+?[0-9]{1,4}(-[0-9]{1,4})?$")  # "+507", "+1-809" (the app's picker values)
 _MOBILE = re.compile(r"^[0-9]{8,12}$")
 _TIME = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$")
 _DAYS = 14
@@ -67,9 +67,11 @@ def _mobile(data, language: str, *, key: str = "mobile") -> str:
     return mobile
 
 
-def _calling_code(data, language: str) -> str:
-    code = _text(data, "calling_code", "calling code", language, limit=10)
-    if not _CALLING_CODE.match(code):
+def _calling_code(data, language: str, *, need: bool = True) -> str:
+    """ "+507" or "+1-809". The app's picker also offers lists such as "+1-809, +1-829, +1-849": the first one is kept."""
+    text = _text(data, "calling_code", "calling code", language, limit=40, need=need)
+    code = text.split(",")[0].strip()
+    if code and not _CALLING_CODE.match(code):
         raise InputError(invalid("calling code", "is not valid.", "no es válido.", language))
     return code
 
@@ -242,9 +244,7 @@ def parse_address(data, language: str, *, updating: bool, header_country: int) -
         raise InputError(required("availablity", language))
     availability = parse_availability(data["availablity"], language)
     country = _id(data, "country_id", "country id", language) or header_country
-    calling = _text(data, "calling_code", "calling code", language, limit=10, need=False)
-    if calling and not _CALLING_CODE.match(calling):
-        raise InputError(invalid("calling code", "is not valid.", "no es válido.", language))
+    calling = _calling_code(data, language, need=False)
     return {
         "full_name": full_name,
         "landmark": landmark or None,
@@ -279,9 +279,7 @@ def parse_self_pickup(data, language: str) -> dict:
     phone = _text(data, "phone_number", "phone number", language, limit=20)
     if not re.match(r"^[0-9 +()-]{6,20}$", phone):
         raise InputError(invalid("phone number", "is not valid.", "no es válido.", language))
-    code = _text(data, "calling_code", "calling code", language, limit=10)
-    if not _CALLING_CODE.match(code):
-        raise InputError(invalid("calling code", "is not valid.", "no es válido.", language))
+    code = _calling_code(data, language)
     return {
         "receiver": _text(data, "receiver", "receiver", language, limit=100),
         "identification_no": _text(data, "identification_no", "identification no", language, limit=100),

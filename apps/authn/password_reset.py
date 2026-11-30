@@ -168,8 +168,15 @@ def reset_password(user_id: int, reset_token: str, new_password: str, language: 
         if user
         else None
     )
-    if row is None or not hmac.compare_digest(row.token or "", _digest(reset_token or "")):
+    if row is None:
         raise ResetError("Something does not match.")
+    if reset_token:
+        if not hmac.compare_digest(row.token or "", _digest(reset_token)):
+            raise ResetError("Something does not match.")
+    elif not settings.RESET_TOKEN_OPTIONAL:
+        raise ResetError("Something does not match.")
+    # With RESET_TOKEN_OPTIONAL (compatibility with the old Angular reset screen, which never sends the token) the proof
+    # is "this account's code was verified and is not expired"; the verified row is single use either way.
     if timezone.now() > row.valid_to:
         raise ResetError("Your OTP has expired.")
     user.set_password(new_password)

@@ -44,7 +44,7 @@ def _availability(addresses: list[Address]) -> dict[int, list[dict]]:
                 "day": row.day,
                 "opening_time": _clock(row.opening_time),
                 "closing_time": _clock(row.closing_time),
-                "status": row.status,
+                "status": row.status in ("true", "1"),  # a boolean, as the old model accessor gave: "false" is truthy
             }
         )
     return out

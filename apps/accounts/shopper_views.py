@@ -9,6 +9,7 @@ Who may call what:
 
 import hmac
 
+from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.validators import validate_email
 from rest_framework.exceptions import PermissionDenied
@@ -199,15 +200,17 @@ class EditProfileView(APIView):
     def post(self, request):
         user, data, language = request.user, body(request), _lang(request)
         names = "first_name" in data or "last_name" in data
-        has_picture = "profile_image" in data or "profile_image" in request.FILES
+        has_file = "profile_image" in request.FILES
+        picture_key = has_file or "profile_image" in data  # which of the four jobs this is (as Laravel: key present)
+        changed = has_file or ("profile_image" in data and not self._is_current_picture(user, data["profile_image"]))
         try:
-            if "email" in data and not names and not has_picture:
+            if "email" in data and not names and not picture_key:
                 return self._start_email_change(user, data, language)
-            if "mobile" in data and not names and not has_picture:
+            if "mobile" in data and not names and not picture_key:
                 return self._start_mobile_change(user, data, language)
-            if has_picture and not names:
-                picture = self._picture(request, language)
-                service.set_picture(user, picture)
+            if picture_key and not names:
+                if changed:
+                    service.set_picture(user, self._picture(request, language))
                 return Response(
                     {
                         "status": True,
@@ -219,7 +222,7 @@ class EditProfileView(APIView):
                     }
                 )
             parsed = parse_profile(data, language)
-            picture = self._picture(request, language) if has_picture else None
+            picture = self._picture(request, language) if changed else None
         except (InputError, service.AccountError, PersonError) as error:
             return _said(error, language)
         service.update_profile(user, parsed, picture)
@@ -232,6 +235,16 @@ class EditProfileView(APIView):
                 "code": 200,
             }
         )
+
+    @staticmethod
+    def _is_current_picture(user, sent) -> bool:
+        """The page posts back what `my_profile` gave it (the current picture, or the default icon, or nothing) on every
+        save of the form. That is "no change", not a new picture to validate."""
+        if sent in (None, ""):
+            return True
+        text = str(sent).strip()
+        default_icon = f"{settings.PUBLIC_FILES_BASE_URL.rstrip('/')}/images/default-user-icon.jpg"
+        return text in (service.avatar_url(user), default_icon)
 
     def _picture(self, request, language: str):
         upload = request.FILES.get("profile_image")
@@ -258,15 +271,18 @@ class EditProfileView(APIView):
 
     def _start_mobile_change(self, user, data, language):
         calling_code, mobile = parse_phone(data, language)
-        row_id, _channel = mobile_otp.send_code(
-            target=user, calling_code=calling_code, mobile=mobile, language=language
-        )
+        row_id, channel = mobile_otp.send_code(target=user, calling_code=calling_code, mobile=mobile, language=language)
         return Response(
             {
                 "status": True,
                 "id": row_id,
                 "change_mobile": True,
-                "message": say("OTP has been sent to your requested mobile number.", language),
+                "message": say(
+                    "OTP has been sent to your requested mobile number."
+                    if channel == "sms"
+                    else "Your otp has been sent to your email.",
+                    language,
+                ),
                 "code": 200,
             }
         )
@@ -318,7 +334,7 @@ class OwnEmailConfirmView(APIView):
                 return fail(required("otp", language))
             try:
                 customer_email.confirm_own_change(
-                    request.user, clean_text(data["email"]), clean_text(str(data["otp"])), language
+                    request.user, clean_text(data["email"]), clean_text(str(data["otp"])), language, request.auth
                 )
             except PersonError as error:
                 return _said(error, language)

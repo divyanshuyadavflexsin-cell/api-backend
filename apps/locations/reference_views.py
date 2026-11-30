@@ -2,6 +2,8 @@ from rest_framework.views import APIView
 
 from apps.authn.policy import PUBLIC
 from apps.common.api import ok
+from apps.common.messages import language_of
+from apps.common.storefront import body, value
 
 from . import reference_selectors as selectors
 
@@ -38,8 +40,9 @@ class AccountTypeListView(APIView):
     policy = PUBLIC
 
     def _answer(self, request):
-        country = str(request.query_params.get("country_id") or request.data.get("country_id") or "")
-        return ok(records=selectors.account_types(int(country) if country.isdigit() else 1))
+        country = str(request.query_params.get("country_id") or body(request).get("country_id") or "")
+        language = language_of(value(request, "language_code", "en"))
+        return ok(records=selectors.account_types(int(country) if country.isdigit() else 1, language))
 
     get = post = _answer
 

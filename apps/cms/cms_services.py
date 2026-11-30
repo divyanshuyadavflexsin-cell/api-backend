@@ -36,7 +36,13 @@ def list_pages() -> list[dict]:
 def public_pages() -> list[dict]:
     """What the storefront may show: published pages only (Laravel sent every page, drafts too)."""
     return [
-        {"page": p.page, "title": p.title, "content": p.content}
+        {
+            "id": p.pk,
+            "page": p.page,
+            "title": p.title,
+            "content": p.content,
+            "is_active": "1",
+        }  # "1": the text Laravel sent
         for p in CmsPage.objects.filter(is_active=True).order_by("id")
     ]
 

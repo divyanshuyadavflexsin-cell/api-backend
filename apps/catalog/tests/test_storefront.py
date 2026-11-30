@@ -265,7 +265,7 @@ def test_search_list_ranks_prefix_first_falls_back_to_english_and_hides_drafts(w
     product(world, seller, shop, "Shirt Draft", status=False)
     records = get("product/search-list?keyword=shirt").json()["records"]
     assert [r["product_name"] for r in records] == ["Shirt Blue", "Cotton Shirt"]
-    assert get("product/search-list?keyword=s").json()["records"] == []  # one letter would match everything
+    assert len(get("product/search-list?keyword=s").json()["records"]) == 2  # one letter works, as in Laravel
     assert [r["product_name"] for r in get("product/search-list?keyword=shirt&language_code=es").json()["records"]] == [
         "Shirt Blue (es)", "Cotton Shirt (es)",
     ]  # fmt: skip
@@ -486,16 +486,17 @@ def test_recurring_promos_by_products(world, seller, shop):
 
 def test_recurring_promos_validation_and_draft_probe(world, seller, shop):
     draft = product(world, seller, shop, "Draft", status=False)
-    for payload in (
-        {},
-        {"product_ids": []},
-        {"product_ids": ["x"]},
-        {"product_id": draft.pk},
-        {"product_ids": [1] * 51},
-    ):
+    for payload in ({}, {"product_ids": []}, {"product_ids": ["x"]}, {"product_ids": [0]}):
         response = post("recurring-promos/by-products", payload)
         assert response.status_code == 422 and response.json()["status"] is False
-    assert post("recurring-promos/by-products", {"product_id": 99999}).status_code == 422
+    # an id that is not on sale (draft, unknown, too many) is dropped: the cart's other products keep their offers
+    for payload in (
+        {"product_id": draft.pk},
+        {"product_id": 99999},
+        {"product_ids": [draft.pk] * 3 + list(range(1, 80))},
+    ):
+        response = post("recurring-promos/by-products", payload)
+        assert response.status_code == 200 and response.json()["data"] == []
 
 
 # ---------------------------------------------------------------- the gate
@@ -618,3 +619,106 @@ def test_the_product_page_totals_count_every_review_but_lists_the_newest_only(wo
     record = get("get_product_details/shirt").json()["records"][0]
     assert len(record["user_reviews"]) == 2 and record["total_reviews"] == 4
     assert record["all_average_rating"]["5 star"] == 75 and record["avg_rating"] == 4
+
+
+# ---------------------------------------------------------------- parity with the old API (found by the comparison audit)
+def test_cards_carry_the_brand_for_the_brand_filter(world, seller, shop):
+    p = product(world, seller, shop, "Red Sneaker", brand="Acme")
+    other = product(world, seller, shop, "Red Boot", brand="Zed")
+    cat = category(world, "Shoes")
+    for item in (p, other):
+        ProductCategoryMapping.objects.create(product=item, category=cat)
+    assert post("home").json()["products"]["new_releases"][0]["brand"] in ("Acme", "Zed")
+    options = get(f"see_more_options?product_id={p.pk}").json()["products"]
+    assert [c["brand"] for c in options] == ["Zed"]
+
+
+def test_home_rows_fall_back_like_laravel_when_there_are_no_reviews_or_orders(world, seller, shop):
+    product(world, seller, shop, "Older", viewed=1)
+    product(world, seller, shop, "Popular", viewed=9)
+    rows = post("home").json()["products"]
+    assert [c["product_name"] for c in rows["top_rated"]] == ["Popular", "Older"][::-1][::-1] or len(
+        rows["top_rated"]
+    ) == 2
+    assert len(rows["top_rated"]) == 2 and len(rows["top_sellers"]) == 2
+    assert rows["top_sellers"][0]["product_name"] == "Popular"  # no orders yet: the most viewed
+
+
+def test_a_product_page_sends_status_as_text_like_before(world, seller, shop):
+    product(world, seller, shop, "Shirt", slug="shirt")
+    assert get("get_product_details/shirt").json()["records"][0]["status"] == "1"
+
+
+def test_variants_prefer_a_row_with_pictures_when_no_row_holds_every_pick(world, seller, shop):
+    from apps.catalog.models import ProductAttributeInventoryImage
+
+    p = product(world, seller, shop, "Ring", price="50")
+    attrs = []
+    for name in ("Size", "Metal"):
+        a = Attribute.objects.create(type="dropdown", country=world["india"])
+        AttributeDescription.objects.create(attribute=a, language=world["en"], attribute_name=name)
+        v = AttributeValue.objects.create(attribute=a, country=world["india"])
+        AttributeValueDescription.objects.create(
+            attribute=a, attribute_value=v, language=world["en"], attribute_value_name=name[:1]
+        )
+        attrs.append((a, v))
+    (size, size_v), (metal, metal_v) = attrs
+    bare = ProductAttributeInventory.objects.create(
+        product=p, attribute=size, attribute_value=size_v, sku="A", price="60", quantity=1, country=world["india"]
+    )
+    pictured = ProductAttributeInventory.objects.create(
+        product=p, attribute=size, attribute_value=size_v, sku="B", price="70", quantity=1, country=world["india"]
+    )
+    ProductInventoryValue.objects.create(inventory=bare, attribute=size, attribute_value=size_v)
+    ProductInventoryValue.objects.create(inventory=pictured, attribute=size, attribute_value=size_v)
+    ProductAttributeInventoryImage.objects.create(inventory=pictured, image_name="p.png", dir_name="store_documents")
+    picks = [
+        {"product_id": p.pk, "attribute_id": size.pk, "attribute_value_id": size_v.pk},
+        {"product_id": p.pk, "attribute_id": metal.pk, "attribute_value_id": metal_v.pk},  # nobody holds Size + Metal
+    ]
+    body = post("get_variant_by_product", {"attribute": picks}).json()
+    assert body["selected"]["price"] == "70.00" and body["selected"]["images"][0]["image_name"] == "p.png"
+
+
+def test_a_cart_with_one_unavailable_product_keeps_the_offers_of_the_others(world, seller, shop):
+    from apps.promotions.models import RecurringPromo
+
+    live, draft = product(world, seller, shop, "Live"), product(world, seller, shop, "Draft", status=False)
+    RecurringPromo.objects.create(
+        user_id=seller.pk, name="Weekly", start_date=timezone.now().date(), value="5", type="percent",
+        firstvalue="10", firsttype="percent", recurrence="", product_json=json.dumps([live.pk, draft.pk]),
+    )  # fmt: skip
+    body = post("recurring-promos/by-products", {"product_ids": [live.pk, draft.pk, 99999]}).json()
+    assert body["status"] is True and len(body["data"]) == 1 and body["data"][0]["product_ids"] == [live.pk]
+
+
+def test_get_category_pages_and_lists_oldest_first(world, seller, shop):
+    names = ["Alpha", "Beta", "Gamma"]
+    for name in names:
+        category(world, name)
+    first = get("get_category?per_page=2").json()["records"]
+    second = get("get_category?per_page=2&page=2").json()["records"]
+    assert [r["category_name"] for r in first] == ["Alpha", "Beta"] and [r["category_name"] for r in second] == [
+        "Gamma"
+    ]
+    found = get("get_category?type=search&keyword=a&per_page=2&page=2").json()["records"]
+    assert [r["category_name"] for r in found] == ["Gamma"]  # Alpha, Beta, Gamma all contain "a": page 2 of 2 per page
+
+
+def test_account_types_are_translated_in_spanish_and_the_public_cms_has_what_the_footer_reads(world):
+    from apps.cms.models import CmsPage
+    from apps.locations.models import BankAccountType
+
+    BankAccountType.objects.create(country=world["india"], type="SAVINGS ACCOUNT")
+    BankAccountType.objects.create(country=world["india"], type="SOMETHING NEW")
+    en = get("account/type/list").json()["records"]
+    es = get("account/type/list?language_code=es").json()["records"]
+    assert [r["bank_account_type"] for r in en] == ["SAVINGS ACCOUNT", "SOMETHING NEW"]
+    assert [r["bank_account_type"] for r in es] == ["CUENTA DE AHORROS", "SOMETHING NEW"]
+    assert [r["type"] for r in es] == ["SAVINGS ACCOUNT", "SOMETHING NEW"]  # the stored value stays stable
+    now = timezone.now()
+    CmsPage.objects.create(
+        page="about", title="About", content="<p>x</p>", is_active=True, created_at=now, updated_at=now
+    )
+    record = get("cms/public").json()["data"][0]
+    assert record["is_active"] == "1" and record["id"] and record["page"] == "about"

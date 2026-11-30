@@ -182,7 +182,9 @@ def category_tree(*, country_id: int, language_id: int) -> list[dict]:
     return roots
 
 
-def search_categories(*, country_id: int, language_id: int, keyword: str = "", limit: int = 10) -> list[dict]:
+def search_categories(
+    *, country_id: int, language_id: int, keyword: str = "", limit: int = 10, offset: int = 0
+) -> list[dict]:
     """Active categories whose name contains the keyword, each with its path from the top (the product form's
     category search, Laravel `get_category?type=search`). No keyword gives no result."""
     if not keyword.strip():
@@ -190,16 +192,16 @@ def search_categories(*, country_id: int, language_id: int, keyword: str = "", l
     rows = (
         category_queryset(country_id=country_id, language_id=language_id)
         .filter(status=True, category_name__icontains=keyword.strip())
-        .order_by("-id")[:limit]
+        .order_by("id")[offset : offset + limit]  # oldest first: the order Laravel returned (no ORDER BY)
     )
     return _with_paths(list(rows), country_id, language_id)
 
 
-def top_level_categories(*, country_id: int, language_id: int, limit: int = 10) -> list[dict]:
+def top_level_categories(*, country_id: int, language_id: int, limit: int = 10, offset: int = 0) -> list[dict]:
     rows = (
         category_queryset(country_id=country_id, language_id=language_id)
         .filter(status=True, parent__isnull=True)
-        .order_by("-id")[:limit]
+        .order_by("id")[offset : offset + limit]
     )
     return _with_paths(list(rows), country_id, language_id)
 

@@ -244,7 +244,7 @@ def product_detail(*, slug: str, language_id: int, shopper) -> dict | None:
         "product_code_type": p.product_code_type,
         "mpn": p.mpn,
         "tax_on_product": p.tax_on_product,
-        "status": p.status,
+        "status": "1" if p.status else "0",  # the old API sent the text "1" / "0"
         "created_at": laravel_datetime(p.created_at),
         "updated_at": laravel_datetime(p.updated_at),
         "product_id": p.pk,
