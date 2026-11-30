@@ -44,7 +44,7 @@ METRICS = (
 )
 MAX_PERIODS = 2
 MAX_VENDOR_LINES = 10  # the most vendors drawn as a line each
-DEFAULT_VENDOR_LINES = 5  # when none are picked: the first five active vendors
+DEFAULT_VENDOR_LINES = 5  # when none are picked: the five that sold the most
 MAX_DAYS = 366
 MAX_MONTHS = 60
 TREE_DEPTH = 6  # how many levels of subcategories a category filter reaches
@@ -236,6 +236,22 @@ def _in_window(items: QuerySet, first: date, last: date) -> QuerySet:
     return items.filter(order__created_at__gte=start, order__created_at__lt=end)
 
 
+def _top_vendors(windows: list[QuerySet], count: int) -> list[int]:
+    """The vendors with the most sales over all the periods together (so every period draws the same vendors)."""
+    totals: dict[int, float] = {}
+    for items in windows:
+        rows = (
+            items.filter(SOLD)
+            .annotate(vendor=F("product__store__created_by"))
+            .order_by()
+            .values("vendor")
+            .annotate(sales=Sum("price"))
+        )
+        for r in rows:
+            totals[r["vendor"]] = totals.get(r["vendor"], 0) + _number(r["sales"])
+    return sorted(totals, key=lambda v: (-totals[v], v))[:count]
+
+
 def _first_vendors(country_id: int, count: int) -> list[int]:
     """The first active vendors of the country by id (the old dashboard drew these when none was picked)."""
     return list(
@@ -318,11 +334,16 @@ def _one_period(
 
 def _vendor_lines(spans: list, country_id: int) -> list[list[int]]:
     """The vendors each period draws a line for, as the Laravel dashboard did: the vendors picked for the period, else
-    the ones picked for the other, else the first five active vendors. Every period draws the same ones when it can."""
+    the ones picked for the other, else the five that sold the most
+    (or the first five active ones when nothing sold). Every period draws the same ones when it can."""
     picked = [list(filters.vendor_ids)[:MAX_VENDOR_LINES] for _f, _l, filters, _i in spans]
     fallback = next((p for p in picked if p), None)
     if fallback is None:
-        fallback = _first_vendors(country_id, DEFAULT_VENDOR_LINES)
+        sellers = _top_vendors(
+            [_in_window(items, first, last) for first, last, _f, items in spans], DEFAULT_VENDOR_LINES
+        )
+        # Nobody sold anything: still draw some vendors, so the legend is not empty.
+        fallback = sellers or _first_vendors(country_id, DEFAULT_VENDOR_LINES)
     return [p or fallback for p in picked]
 
 
