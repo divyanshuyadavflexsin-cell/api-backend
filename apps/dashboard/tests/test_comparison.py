@@ -186,3 +186,28 @@ def test_a_vendor_gets_no_vendor_breakdown_and_only_their_own_figures(world):
     assert body["records"]["scope"] == "Your store only"
     assert "vendor" not in period["breakdowns"]
     assert sum(r["sales"] for r in period["breakdowns"]["product"]) == 10.0
+
+
+def test_an_admin_can_ask_for_a_line_for_each_vendor_and_the_lines_add_up_to_the_combined_one(world):
+    admin, a = person("admin", "a@e.com"), person("user", "a1@e.com")
+    vera, wes = person("supplier", "v@e.com"), person("supplier", "w@e.com")
+    mine, theirs = product(world, "Mine", vera), product(world, "Theirs", wes)
+    place(world, a, [(mine, 2, "10"), (theirs, 1, "30")], when(2026, 3, 2), "C1")
+    place(world, a, [(mine, 1, "5")], when(2026, 3, 3), "C2")
+
+    body = {"granularity": "day", "split_by_vendor": True, "periods": [{"from": "2026-03-01", "to": "2026-03-03"}]}
+    period = api(admin).post(URL + "vendor/sales-comparison", body, format="json").json()["records"]["periods"][0]
+    lines = period["vendor_series"]
+    assert [line["vendor_id"] for line in lines] == [wes.pk, vera.pk]  # the one with the most sales first
+    assert all(len(line["points"]) == 3 for line in lines)
+    for i, combined in enumerate(period["points"]):
+        assert round(sum(line["points"][i]["total_sales"] for line in lines), 2) == combined["total_sales"]
+
+    plain = {"granularity": "day", "periods": [{"from": "2026-03-01", "to": "2026-03-03"}]}
+    assert (
+        "vendor_series"
+        not in api(admin).post(URL + "vendor/sales-comparison", plain, format="json").json()["records"]["periods"][0]
+    )
+    # a vendor cannot ask for it: they only ever see themselves
+    mine_only = api(vera).post(URL + "vendor/sales-comparison", body, format="json").json()["records"]["periods"][0]
+    assert "vendor_series" not in mine_only

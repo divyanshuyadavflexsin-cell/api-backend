@@ -13,8 +13,8 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
-from django.db.models import Count, Q, QuerySet, Sum
-from django.db.models.functions import Lower, TruncDate, TruncMonth
+from django.db.models import CharField, Count, F, Q, QuerySet, Sum, Value
+from django.db.models.functions import Concat, Lower, TruncDate, TruncMonth
 from django.utils import timezone
 
 from apps.accounts.models import User
@@ -43,6 +43,7 @@ METRICS = (
     ("cancelled_units", "Cancelled Units"),
 )
 MAX_PERIODS = 2
+MAX_VENDOR_LINES = 10  # the vendors drawn as a line each (the ones with the most sales)
 MAX_DAYS = 366
 MAX_MONTHS = 60
 TREE_DEPTH = 6  # how many levels of subcategories a category filter reaches
@@ -227,8 +228,51 @@ def _sums() -> dict:
     }
 
 
+def _vendor_series(items: QuerySet, keys: list[date], granularity: str) -> list[dict]:
+    """The same points for each vendor on their own (the top vendors by sales), so a chart can draw a line for each."""
+    bucket = TruncDate("order__created_at") if granularity == "day" else TruncMonth("order__created_at")
+    rows = (
+        items.annotate(vendor=F("product__store__created_by"), bucket=bucket)
+        .order_by()
+        .values("vendor", "bucket")
+        .annotate(**_sums())
+    )
+    per_vendor: dict[int, dict] = {}
+    for r in rows:
+        key = r["bucket"].date() if isinstance(r["bucket"], datetime) else r["bucket"]
+        per_vendor.setdefault(r["vendor"], {})[key] = r
+    ranked = sorted(per_vendor, key=lambda v: -sum(_number(r["sales"]) for r in per_vendor[v].values()))
+    names = dict(
+        User.objects.filter(pk__in=ranked[:MAX_VENDOR_LINES]).values_list(
+            "pk", Concat("first_name", Value(" "), "last_name", output_field=CharField())
+        )
+    )
+    return [
+        {
+            "vendor_id": v,
+            "name": (names.get(v) or "").strip() or f"Vendor {v}",
+            "points": [
+                {
+                    "date": k.isoformat() if granularity == "day" else k.strftime("%Y-%m"),
+                    **_figures(per_vendor[v].get(k, {})),
+                }
+                for k in keys
+            ],
+        }
+        for v in ranked[:MAX_VENDOR_LINES]
+    ]
+
+
 def _one_period(
-    index: int, items: QuerySet, first: date, last: date, granularity: str, *, language_id: int, by_vendor: bool
+    index: int,
+    items: QuerySet,
+    first: date,
+    last: date,
+    granularity: str,
+    *,
+    language_id: int,
+    by_vendor: bool,
+    split_vendors: bool,
 ) -> dict:
     tz = timezone.get_current_timezone()
     start = timezone.make_aware(datetime.combine(first, time.min), tz)
@@ -243,7 +287,7 @@ def _one_period(
         {"date": key.isoformat() if granularity == "day" else key.strftime("%Y-%m"), **_figures(rows.get(key, {}))}
         for key in _keys(first, last, granularity)
     ]
-    return {
+    period = {
         "index": index,
         "from": first.isoformat(),
         "to": last.isoformat(),
@@ -253,9 +297,14 @@ def _one_period(
             items.filter(SOLD), language_id=language_id, today=timezone.localdate(), by_vendor=by_vendor
         ),
     }
+    if split_vendors:
+        period["vendor_series"] = _vendor_series(items, _keys(first, last, granularity), granularity)
+    return period
 
 
-def compare(user: User, country_id: int, *, granularity: str, periods: list, language_id: int = 1) -> dict:
+def compare(
+    user: User, country_id: int, *, granularity: str, periods: list, language_id: int = 1, split_by_vendor: bool = False
+) -> dict:
     if granularity not in ("day", "month"):
         raise ComparisonError("The comparison is by day or by month.")
     if not isinstance(periods, list) or not 1 <= len(periods) <= MAX_PERIODS:
@@ -267,7 +316,18 @@ def compare(user: User, country_id: int, *, granularity: str, periods: list, lan
         period = period if isinstance(period, dict) else {}
         first, last = window(period.get("from"), period.get("to"), granularity)
         items = restrict(visible, parse_filters(period.get("filters")), country_id)
-        result.append(_one_period(index, items, first, last, granularity, language_id=language_id, by_vendor=sees_all))
+        result.append(
+            _one_period(
+                index,
+                items,
+                first,
+                last,
+                granularity,
+                language_id=language_id,
+                by_vendor=sees_all,
+                split_vendors=sees_all and split_by_vendor,
+            )
+        )
     scope = "All vendors" if sees_all else "Your store only"
     return {
         "granularity": granularity,

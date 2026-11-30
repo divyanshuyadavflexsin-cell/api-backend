@@ -61,6 +61,7 @@ class SalesComparisonView(APIView):
                 granularity=request.data.get("granularity"),
                 periods=request.data.get("periods"),
                 language_id=language_id_from(request),
+                split_by_vendor=request.data.get("split_by_vendor") is True,
             )
         except comparison.ComparisonError as error:
             return fail(str(error))
