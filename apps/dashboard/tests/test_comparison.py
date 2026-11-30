@@ -153,3 +153,36 @@ def test_the_age_groups_cover_every_adult_without_gaps():
     assert [(lo, hi) for _n, lo, hi in AGE_GROUPS][:2] == [(18, 25), (26, 35)]
     assert AGE_GROUPS[-1][2] is None
     assert years_ago(date(2024, 2, 29), 1) == date(2023, 2, 28) and years_ago(date(2026, 3, 1), 30) == date(1996, 3, 1)
+
+
+def test_every_period_says_where_its_sales_came_from_and_the_parts_add_up_to_the_total(world):
+    admin, a, b = person("admin", "a@e.com"), person("user", "a1@e.com"), person("user", "b1@e.com")
+    User.objects.filter(pk=a.pk).update(gender="male", dob=date(1990, 1, 1))
+    User.objects.filter(pk=b.pk).update(gender="female")
+    vera, wes = person("supplier", "v@e.com"), person("supplier", "w@e.com")
+    mine, theirs = product(world, "Mine", vera), product(world, "Theirs", wes)
+    place(world, a, [(mine, 2, "10"), (theirs, 1, "30")], when(2026, 3, 2), "C1")
+    place(world, b, [(mine, 1, "5")], when(2026, 3, 3), "C2")
+
+    body = compare(api(admin), ("2026-03-01", "2026-03-31", {}))
+    period = body["records"]["periods"][0]
+    assert body["records"]["scope"] == "All vendors"
+    parts = period["breakdowns"]
+    assert {"category", "vendor", "gender", "age_group", "state", "product"} <= parts.keys()
+    for name, rows in parts.items():
+        assert round(sum(r["sales"] for r in rows), 2) == period["totals"]["total_sales"] == 45.0, name
+    assert {r["label"]: r["sales"] for r in parts["gender"]} == {"Male": 40.0, "Female": 5.0}
+    assert {r["label"] for r in parts["age_group"]} == {"36-45", "Not specified"}
+
+
+def test_a_vendor_gets_no_vendor_breakdown_and_only_their_own_figures(world):
+    a = person("user", "a1@e.com")
+    vera, wes = person("supplier", "v@e.com"), person("supplier", "w@e.com")
+    mine, theirs = product(world, "Mine", vera), product(world, "Theirs", wes)
+    place(world, a, [(mine, 1, "10"), (theirs, 1, "30")], when(2026, 3, 2), "C1")
+
+    body = compare(api(vera), ("2026-03-01", "2026-03-31", {}))
+    period = body["records"]["periods"][0]
+    assert body["records"]["scope"] == "Your store only"
+    assert "vendor" not in period["breakdowns"]
+    assert sum(r["sales"] for r in period["breakdowns"]["product"]) == 10.0

@@ -22,6 +22,8 @@ from apps.catalog.models import Category, ProductCategoryMapping
 from apps.locations.models import Township
 from apps.orders.order_scopes import order_items_visible_to
 
+from .breakdowns import breakdowns
+
 AGE_GROUPS = (
     ("18-25", 18, 25),
     ("26-35", 26, 35),
@@ -225,7 +227,9 @@ def _sums() -> dict:
     }
 
 
-def _one_period(index: int, items: QuerySet, first: date, last: date, granularity: str) -> dict:
+def _one_period(
+    index: int, items: QuerySet, first: date, last: date, granularity: str, *, language_id: int, by_vendor: bool
+) -> dict:
     tz = timezone.get_current_timezone()
     start = timezone.make_aware(datetime.combine(first, time.min), tz)
     end = timezone.make_aware(datetime.combine(last + timedelta(days=1), time.min), tz)
@@ -245,19 +249,29 @@ def _one_period(index: int, items: QuerySet, first: date, last: date, granularit
         "to": last.isoformat(),
         "points": points,
         "totals": _figures(items.order_by().aggregate(**_sums())),
+        "breakdowns": breakdowns(
+            items.filter(SOLD), language_id=language_id, today=timezone.localdate(), by_vendor=by_vendor
+        ),
     }
 
 
-def compare(user: User, country_id: int, *, granularity: str, periods: list) -> dict:
+def compare(user: User, country_id: int, *, granularity: str, periods: list, language_id: int = 1) -> dict:
     if granularity not in ("day", "month"):
         raise ComparisonError("The comparison is by day or by month.")
     if not isinstance(periods, list) or not 1 <= len(periods) <= MAX_PERIODS:
         raise ComparisonError(f"Send one or two periods (at most {MAX_PERIODS}).")
     visible = order_items_visible_to(user, country_id)
+    sees_all = user.user_type in ("admin", "sub_admin")
     result = []
     for index, period in enumerate(periods, 1):
         period = period if isinstance(period, dict) else {}
         first, last = window(period.get("from"), period.get("to"), granularity)
         items = restrict(visible, parse_filters(period.get("filters")), country_id)
-        result.append(_one_period(index, items, first, last, granularity))
-    return {"granularity": granularity, "metrics": [{"value": v, "label": n} for v, n in METRICS], "periods": result}
+        result.append(_one_period(index, items, first, last, granularity, language_id=language_id, by_vendor=sees_all))
+    scope = "All vendors" if sees_all else "Your store only"
+    return {
+        "granularity": granularity,
+        "scope": scope,
+        "metrics": [{"value": v, "label": n} for v, n in METRICS],
+        "periods": result,
+    }

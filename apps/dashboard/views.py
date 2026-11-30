@@ -60,6 +60,7 @@ class SalesComparisonView(APIView):
                 country_id_from(request),
                 granularity=request.data.get("granularity"),
                 periods=request.data.get("periods"),
+                language_id=language_id_from(request),
             )
         except comparison.ComparisonError as error:
             return fail(str(error))
