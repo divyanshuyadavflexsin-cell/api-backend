@@ -173,3 +173,31 @@ def test_placeholder_and_malformed_stored_passwords_never_match(stored):
 def test_a_user_with_a_placeholder_password_cannot_log_in(client, india):
     User.objects.create(email="social@example.com", password="dummy-hash-1", user_type="user", status=1, country_id=1)
     assert login(client, "social@example.com", "dummy-hash-1").json()["status"] is False
+
+
+def test_me_gives_the_permissions_of_the_role_as_it_is_now_and_refuses_customers_and_strangers(client, india):
+    import json
+
+    from apps.accounts.models import Role, User
+    from apps.authn.tokens import issue_token
+
+    role = Role.objects.create(
+        name="r",
+        guard_name="web",
+        permission=json.dumps(
+            [{"name": "Store", "is_checked": True, "permission": [{"name": "VIEW", "is_checked": True}]}]
+        ),
+    )
+    staff = User.objects.create(email="s@e.com", user_type="staff", status=1, role=role.pk, country_id=1)
+    auth = {"HTTP_AUTHORIZATION": f"Bearer {issue_token(staff)[0]}"}
+
+    answer = client.get("/api/v1/me", **auth).json()["records"]
+    assert answer["user_type"] == "staff" and answer["permissions"][0]["name"] == "Store"
+
+    # the admin changes the role: the very next answer shows it (nothing is cached in the token)
+    Role.objects.filter(pk=role.pk).update(permission=json.dumps([]))
+    assert client.get("/api/v1/me", **auth).json()["records"]["permissions"] == []
+
+    customer = User.objects.create(email="c@e.com", user_type="user", status=1, country_id=1)
+    assert client.get("/api/v1/me", HTTP_AUTHORIZATION=f"Bearer {issue_token(customer)[0]}").status_code == 403
+    assert client.get("/api/v1/me").status_code == 401
