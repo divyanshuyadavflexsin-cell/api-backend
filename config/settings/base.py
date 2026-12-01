@@ -151,8 +151,38 @@ REST_FRAMEWORK = {
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
     "EXCEPTION_HANDLER": "apps.common.api.exception_handler",
     "DEFAULT_AUTHENTICATION_CLASSES": ["apps.authn.authentication.BearerTokenAuthentication"],
-    "DEFAULT_THROTTLE_RATES": {"login": "10/min", "password": "10/min"},
+    "DEFAULT_THROTTLE_RATES": {
+        "login": "10/min",
+        "password": "10/min",
+        # Storefront (task Phase 0). Per client: the signed-in user, else the IP address.
+        "storefront": "240/min",  # public catalogue reads (home, category, product page, filters)
+        "search": "60/min",  # free-text search is the most expensive public call
+        "otp": "10/min",  # sending or checking a one-time code (the codes themselves also burn after 5 wrong tries)
+        "mail": "5/min",  # anything that sends an e-mail on behalf of an anonymous caller
+        "signup": "20/hour",  # creating accounts
+        "profile": "60/hour",  # a signed-in shopper changing profile, address or pickup details
+        "upload": "30/hour",  # profile pictures
+    },
+    # How many reverse proxies sit in front of Django. 0 = trust REMOTE_ADDR only. A wrong (too big) number lets a
+    # caller choose their own IP with an `X-Forwarded-For` header and walk around every rate limit. Set it in .env.
+    "NUM_PROXIES": env.int("NUM_PROXIES", default=0),
 }
+
+# Cache: rate limits, code-attempt counters and send caps live here. The default is per process (one counter per
+# worker), fine for development only. In production set CACHE_URL=redis://host:6379/1 so workers share them.
+CACHES = {"default": env.cache("CACHE_URL", default="locmemcache://")}
+
+# Text messages (OTP). Console gateway logs only; set the Twilio values in .env and SMS_GATEWAY in production.
+SMS_GATEWAY = env("SMS_GATEWAY", default="apps.notifications.sms.ConsoleSmsGateway")
+TWILIO_SID = env("TWILIO_SID", default="")
+TWILIO_TOKEN = env("TWILIO_TOKEN", default="")
+TWILIO_NUMBER = env("TWILIO_NUMBER", default="")
+
+# Public web address of the storefront: share links on the product page are built from it.
+APP_WEB_URL = env("APP_WEB_URL", default="https://pantheia.com")
+
+# Stores further than this from the shopper are not offered (km). Laravel's constants.radius.value, kept as is.
+STOREFRONT_RADIUS_KM = env.int("STOREFRONT_RADIUS_KM", default=50000)
 
 SPECTACULAR_SETTINGS = {
     "TITLE": "Theia API",

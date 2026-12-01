@@ -7,3 +7,5 @@ db.sqlite3
 .ruff_cache/
 logs/
 media/
+pantheia-20261127-1110.dump
+pantheia-20261127-1110.sql.gz

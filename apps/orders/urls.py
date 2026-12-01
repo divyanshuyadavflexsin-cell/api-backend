@@ -1,9 +1,12 @@
 from django.urls import path
 
 from . import order_views as views
+from . import pickup_views
 from . import report_views as reports
 
 urlpatterns = [
+    path("add/self_pickup-address", pickup_views.SelfPickupSaveView.as_view()),
+    path("get/self_pickup-address", pickup_views.SelfPickupGetView.as_view()),
     path("admin/orders/list", views.OrderListView.as_view()),
     path("admin/order-detail/<str:custom_order_id>", views.OrderDetailView.as_view()),
     path("admin/orders-report", reports.OrdersReportView.as_view()),

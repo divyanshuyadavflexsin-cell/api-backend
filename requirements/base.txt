@@ -12,3 +12,4 @@ openpyxl
 stripe
 nh3
 boto3  # only for the S3 check command (manage.py check_s3)
+requests

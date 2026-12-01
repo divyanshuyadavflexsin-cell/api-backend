@@ -1,0 +1,287 @@
+"""`POST get_variant_by_product`: the price, stock and pictures for the attribute values a shopper clicked.
+
+Two kinds of product exist: "classic" variants (`product_variants` rows, each tied to its attribute values) and
+inventory products (`product_attribute_inventories`, one row per combination). The shopper's clicks are matched to a
+classic variant first; when there is none, the inventory decides (as Laravel `NewProductController` did).
+"""
+
+import re
+from dataclasses import dataclass
+
+from apps.common.files import inline_or_stored_image_url
+from apps.common.html import clean_html
+
+from .models import (
+    AttributeDescription,
+    AttributeValueDescription,
+    Product,
+    ProductAttributeInventory,
+    ProductAttributeInventoryImage,
+    ProductDescription,
+    ProductVariant,
+    ProductVariantAttribute,
+    ProductVariantDescription,
+    ProductVariantImage,
+)
+
+_TOKEN = re.compile(r"[-_]")
+
+
+@dataclass(frozen=True)
+class Pick:
+    product_id: int
+    attribute_id: int
+    attribute_value_id: int
+
+
+def _inventory_values(row: ProductAttributeInventory) -> frozenset[int]:
+    """The attribute values of an inventory row: its saved combination, else the old encoding (first value + SKU)."""
+    saved = frozenset(c.attribute_value_id for c in row.combination.all())
+    if saved:
+        return saved
+    tokens = {int(t) for t in _TOKEN.split(row.sku or "") if t.isascii() and t.isdigit() and len(t) <= 9}
+    return frozenset(tokens | {row.attribute_value_id})
+
+
+def _holds(row: ProductAttributeInventory, value_ids) -> bool:
+    wanted = {int(v) for v in value_ids if v}
+    return bool(wanted) and wanted <= _inventory_values(row)
+
+
+def _inventory_rows(product_id: int, country_id: int | None) -> list[ProductAttributeInventory]:
+    qs = ProductAttributeInventory.objects.filter(product_id=product_id, is_deleted=False).prefetch_related(
+        "combination"
+    )
+    if country_id is not None:
+        qs = qs.filter(country_id=country_id)
+    return list(qs.order_by("id"))
+
+
+def _images_of(inventory_id: int) -> list[dict]:
+    rows = ProductAttributeInventoryImage.objects.filter(inventory_id=inventory_id, is_deleted=False).order_by(
+        "sort_order", "id"
+    )
+    return [_image(r.image_name, r.dir_name, r.image_mime, r.image_data) for r in rows]
+
+
+def _image(name, directory, mime, data) -> dict:
+    return {
+        "image_name": name,
+        "dir_name": directory,
+        "image_mime": mime,
+        "image_url": inline_or_stored_image_url(name, directory, data, mime),
+    }
+
+
+def _row_image(row: ProductAttributeInventory) -> list[dict]:
+    return (
+        [_image(row.image_name, row.dir_name, row.image_mime, row.image_data)]
+        if row.image_name or row.image_data
+        else []
+    )
+
+
+def _resolve_images(inventory: ProductAttributeInventory, selected: list[int], siblings: list) -> list[dict]:
+    """The row's own pictures, else those of the same combination stored on a sibling row."""
+    own = _images_of(inventory.pk) or _row_image(inventory)
+    if own:
+        return own
+    for row in siblings:
+        same_sku = bool(inventory.sku) and row.sku == inventory.sku and row.pk != inventory.pk
+        if same_sku or (selected and _holds(row, selected)):
+            found = _images_of(row.pk) or _row_image(row)
+            if found:
+                return found
+    return []
+
+
+def _overlay(payload: dict, inventory: ProductAttributeInventory, selected: list[int], siblings: list) -> None:
+    payload.update(
+        inventory_id=inventory.pk,
+        sku=inventory.sku,
+        price=str(inventory.price) if inventory.price is not None else None,
+        special_price=str(inventory.special_price) if inventory.special_price is not None else None,
+        quantity=inventory.quantity,
+        total_quantity=inventory.total_quantity,
+        status=bool(inventory.status),
+    )
+    images = _resolve_images(inventory, selected, siblings)
+    if images:
+        payload["images"] = images
+
+
+def _candidates(rows: list, pick: Pick, country_id: int) -> list:
+    exact = [
+        r
+        for r in rows
+        if r.attribute_id == pick.attribute_id
+        and r.attribute_value_id == pick.attribute_value_id
+        and r.country_id == country_id
+    ]
+    active = [r for r in exact if r.status]
+    if exact:
+        return active or exact
+    return [r for r in rows if pick.attribute_value_id in _inventory_values(r) and r.country_id == country_id]
+
+
+def _best(rows: list, selected: list[int], clicked: int):
+    if not rows:
+        return None
+    if len(selected) > 1:
+        full = next((r for r in rows if _holds(r, selected)), None)
+        if full:
+            return full
+    return next((r for r in rows if _holds(r, [clicked])), rows[0])
+
+
+def _apply_inventory(payload: dict, pick: Pick, country_id: int, selected: list[int], rows: list) -> None:
+    found = _candidates(rows, pick, country_id) or [
+        r for r in rows if pick.attribute_value_id in _inventory_values(r)
+    ]  # the request's country had no stock rows: any country of the product
+    best = _best(found, selected, pick.attribute_value_id)
+    if best:
+        _overlay(payload, best, selected, rows)
+
+
+def _names(language_id: int, picks_attr: set[int], picks_val: set[int]):
+    attrs = dict(
+        AttributeDescription.objects.filter(attribute_id__in=picks_attr, language_id=language_id).values_list(
+            "attribute_id", "attribute_name"
+        )
+    )
+    values = dict(
+        AttributeValueDescription.objects.filter(attribute_value_id__in=picks_val, language_id=language_id).values_list(
+            "attribute_value_id", "attribute_value_name"
+        )
+    )
+    return attrs, values
+
+
+def _variant_common(variant: ProductVariant, *, language_id: int, country_id: int) -> dict:
+    """What every attribute row of one variant shares: price, stock, texts and pictures."""
+    text = ProductVariantDescription.objects.filter(
+        variant_id=variant.pk, product_id=variant.product_id, country_id=country_id, language_id=language_id
+    ).first()
+    return {
+        "price": variant.price,
+        "quantity": variant.quantity,
+        "product_name": text.product_name if text else None,
+        "description": clean_html(text.description) if text else None,
+        "specification": clean_html(text.specification) if text else None,
+        "images": [
+            _image(i.image_name, i.dir_name, None, None)
+            for i in ProductVariantImage.objects.filter(variant_id=variant.pk, is_deleted=0).order_by("id")
+        ],
+    }
+
+
+def _variant_payload(row: ProductVariantAttribute, names, common: dict) -> dict:
+    attrs, values = names
+    return {
+        "id": row.pk,
+        "variant_id": row.variant_id,
+        "product_id": row.product_id,
+        "attribute_id": row.attribute_id,
+        "attribute_value_id": row.attribute_value_id,
+        "is_deleted": row.is_deleted,
+        "attribute_name": attrs.get(row.attribute_id),
+        "attribute_value_name": values.get(row.attribute_value_id),
+        **common,
+        "images": list(common["images"]),
+    }
+
+
+def _matching_variant(product_id: int, picks: list[Pick]) -> ProductVariant | None:
+    """The live variant that carries ALL the clicked attribute values."""
+    ids: set[int] | None = None
+    for pick in picks:
+        found = set(
+            ProductVariantAttribute.objects.filter(
+                product_id=product_id,
+                attribute_id=pick.attribute_id,
+                attribute_value_id=pick.attribute_value_id,
+                is_deleted=0,
+                variant__is_deleted=0,
+            ).values_list("variant_id", flat=True)
+        )
+        ids = found if ids is None else ids & found
+        if not ids:
+            return None
+    return ProductVariant.objects.filter(pk=min(ids), product_id=product_id, is_deleted=0).first() if ids else None
+
+
+def _from_inventory(picks: list[Pick], product: Product, *, language_id: int, country_id: int, selected: list[int]):
+    """No classic variant for this combination: price, stock and pictures come from the inventory."""
+    rows = _inventory_rows(product.pk, None)
+    description = ProductDescription.objects.filter(product_id=product.pk, language_id=language_id).first()
+    attrs, values = _names(language_id, {p.attribute_id for p in picks}, {p.attribute_value_id for p in picks})
+    best = _best(
+        [r for r in rows if r.country_id == country_id and _holds(r, selected)]
+        or [r for r in rows if _holds(r, selected)],
+        selected,
+        picks[-1].attribute_value_id,
+    )
+    records = []
+    for pick in picks:
+        row = {
+            "id": None,
+            "variant_id": None,
+            "product_id": product.pk,
+            "attribute_id": pick.attribute_id,
+            "attribute_value_id": pick.attribute_value_id,
+            "is_deleted": 0,
+            "attribute_name": attrs.get(pick.attribute_id),
+            "attribute_value_name": values.get(pick.attribute_value_id),
+            "product_name": description.product_name if description else None,
+            "description": clean_html(description.description) if description else None,
+            "specification": clean_html(description.specification) if description else None,
+            "price": str(product.price) if product.price is not None else None,
+            "quantity": product.quantity,
+            "images": [],
+        }
+        if best:
+            _overlay(row, best, selected, rows)
+        else:
+            _apply_inventory(row, pick, country_id, selected, rows)
+        records.append(row)
+    chosen = dict(records[-1])  # the last click is the "selected" one (Laravel behaviour)
+    if best and (not chosen.get("images") or not chosen.get("price")):
+        _overlay(chosen, best, selected, rows)
+    return chosen, records
+
+
+def variant_for(*, picks: list[Pick], language_id: int, country_id: int) -> tuple[dict, list[dict]]:
+    """(selected, records) for the clicked attribute values of ONE product that is on sale."""
+    product = Product.objects.filter(
+        pk=picks[0].product_id, is_deleted=False, status=True, store__is_deleted=False, store__status=True
+    ).first()
+    if product is None:
+        return {}, []
+    selected_ids = [p.attribute_value_id for p in picks]
+    variant = _matching_variant(product.pk, picks)
+    if variant is not None:
+        attribute_rows = list(
+            ProductVariantAttribute.objects.filter(variant_id=variant.pk, product_id=product.pk, is_deleted=0).order_by(
+                "id"
+            )
+        )
+        names = _names(
+            language_id, {r.attribute_id for r in attribute_rows}, {r.attribute_value_id for r in attribute_rows}
+        )
+        common = _variant_common(variant, language_id=language_id, country_id=country_id)
+        inventory = _inventory_rows(product.pk, None)
+        records, anchor = [], None
+        for row in attribute_rows:
+            if row.attribute_id not in names[0] or row.attribute_value_id not in names[1]:
+                continue  # no name in this language: the row is left out, as the Laravel inner join did
+            payload = _variant_payload(row, names, common)
+            _apply_inventory(
+                payload, Pick(product.pk, row.attribute_id, row.attribute_value_id), country_id, selected_ids, inventory
+            )
+            records.append(payload)
+            last = picks[-1]
+            if (row.attribute_id, row.attribute_value_id) == (last.attribute_id, last.attribute_value_id):
+                anchor = payload
+        if records:
+            return anchor or {}, records
+    return _from_inventory(picks, product, language_id=language_id, country_id=country_id, selected=selected_ids)

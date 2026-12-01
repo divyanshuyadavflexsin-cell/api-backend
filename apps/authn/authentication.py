@@ -29,3 +29,18 @@ class BearerTokenAuthentication(authentication.BaseAuthentication):
 
     def authenticate_header(self, request):
         return self.keyword
+
+
+class OptionalBearerTokenAuthentication(BearerTokenAuthentication):
+    """For public storefront reads: a valid token identifies the shopper, anything else is simply "a guest".
+
+    The Angular app attaches its cookie token to almost every call. An expired or revoked token on a PUBLIC page
+    (home, product, search) must not turn the page into a 401: the Laravel public routes never looked at the token.
+    Private endpoints keep `BearerTokenAuthentication`, which refuses a bad token.
+    """
+
+    def authenticate(self, request):
+        try:
+            return super().authenticate(request)
+        except exceptions.AuthenticationFailed:
+            return None
