@@ -78,6 +78,11 @@ DEFAULT_FROM_EMAIL = env(
 ADMIN_URL = env("ADMIN_URL", default="http://localhost:3000")
 # The customer site: a vendor asked for more information is sent to its sign up page to correct the application
 STOREFRONT_URL = env("STOREFRONT_URL", default="http://localhost:3001")
+# The look of the mails: pictures are fetched by the reader's mail program, so this must be an address anyone can open
+# (the logo and the social icons the old system served from its public/images folder).
+EMAIL_ASSET_BASE_URL = env("EMAIL_ASSET_BASE_URL", default="https://api.pantheia.com/public/images")
+HELP_CENTER_URL = env("HELP_CENTER_URL", default="https://pantheia.com/help-center")
+SUPPORT_EMAIL = env("SUPPORT_EMAIL", default="support@pantheia.com")
 # The role a vendor gets when it is approved and has none. Laravel set role 137 ("Vendors Role") on EVERY status change,
 # which also wiped a role an admin had given the vendor; now only an approved vendor with no role gets it.
 VENDOR_DEFAULT_ROLE_ID = env.int("VENDOR_DEFAULT_ROLE_ID", default=137)

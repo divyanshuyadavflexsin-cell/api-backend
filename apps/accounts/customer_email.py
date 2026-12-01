@@ -12,9 +12,10 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.core.cache import cache
-from django.core.mail import send_mail
 from django.db import transaction
 from django.utils import timezone
+
+from apps.common import branded_mail as mail
 
 from .customer_scopes import customers_visible_to
 from .models import User, UserToken
@@ -45,6 +46,61 @@ TEXT = {
         "done_body": "Hola {name},\n\nEl correo de tu cuenta se cambió a {email}.",
     },
 }
+
+
+# The words of the HTML mails (Laravel `Supplier/email/{en,es}/otp-mailer` and `forgot-password-changed`).
+HTML = {
+    "en": {
+        "hello": "Hello {name},",
+        "email": "Email:",
+        "use": (
+            "To authenticate your request, please use the following 6 digit {otp} to complete verification and get "
+            "started:"
+        ),
+        "otp": "One Time Passcode (OTP)",
+        "once": (
+            "Be advised that this passcode can only be used once and will expire after {minutes} minutes. "
+            "Please do not share this OTP with anyone."
+        ),
+        "unknown": (
+            "If you do not recognize this request, please {reset} and contact our {help} immediately for more "
+            "information."
+        ),
+        "reset": "reset your password",
+        "changed": "The email of your account was changed to {email}.",
+        "not_you": (
+            "If you did not authorize or recognize this activity, please {reset} and contact our {help} immediately in "
+            "case your account may have been compromised."
+        ),
+    },
+    "es": {
+        "hello": "Hola {name},",
+        "email": "Correo:",
+        "use": (
+            "Para autenticar tu solicitud, utiliza el siguiente código de {otp} de 6 dígitos para completar la "
+            "verificación y comenzar:"
+        ),
+        "otp": "Un Solo Uso (OTP)",
+        "once": (
+            "Ten en cuenta que este código solo puede usarse una vez y expirará después de {minutes} minutos. Por "
+            "favor, no compartas este OTP con nadie."
+        ),
+        "unknown": (
+            "Si no reconoces esta solicitud, por favor {reset} y contacta de inmediato con nuestro {help} para más "
+            "información."
+        ),
+        "reset": "restablece tu contraseña",
+        "changed": "El correo de tu cuenta se cambió a {email}.",
+        "not_you": (
+            "Si no autorizaste o reconoces esta actividad, por favor {reset} y contacta de inmediato con nuestro "
+            "{help} en caso de que tu cuenta haya sido comprometida."
+        ),
+    },
+}
+
+
+def _reset_link(w: dict) -> str:
+    return mail.link(f"{settings.ADMIN_URL.rstrip('/')}/forgot-password", w["reset"])
 
 
 def _digest(customer_id: int, email: str, code: str) -> str:
@@ -88,11 +144,22 @@ def send_code(customer: User, email: str, language: str = "en") -> None:
         )
     cache.delete(_attempts_key(customer.pk))
     text = TEXT.get(language, TEXT["en"])
-    send_mail(
-        text["code_subject"],
-        text["code_body"].format(name=customer.first_name or email, code=code, minutes=CODE_MINUTES),
-        settings.DEFAULT_FROM_EMAIL,
-        [email],
+    w = HTML[language if language in HTML else "en"]
+    name = customer.first_name or email
+    page = (
+        mail.greeting(w["hello"].format(name=name))
+        + mail.paragraph(f"<strong>{w['email']}</strong> {mail.escape(email)}", "font-size: 14px; color: #555;")
+        + mail.paragraph(w["use"].format(otp=mail.bold(w["otp"])))
+        + mail.highlight(code)
+        + mail.paragraph(w["once"].format(minutes=CODE_MINUTES))
+        + mail.paragraph(w["unknown"].format(reset=_reset_link(w), help=mail.help_center(language)))
+    )
+    mail.send(
+        subject=text["code_subject"],
+        to=email,
+        language=language,
+        text=text["code_body"].format(name=name, code=code, minutes=CODE_MINUTES),
+        body_html=page,
     )
 
 
@@ -130,10 +197,18 @@ def confirm_change(*, actor, country_id: int, customer_id, email: str, code: str
     cache.delete(_attempts_key(customer.pk))
     sign_out(customer)  # the email is how they sign in: the old sessions end
     text = TEXT.get(language, TEXT["en"])
-    send_mail(
-        text["done_subject"],
-        text["done_body"].format(name=customer.first_name or email, email=email),
-        settings.DEFAULT_FROM_EMAIL,
-        [old],
+    w = HTML[language if language in HTML else "en"]
+    name = customer.first_name or email
+    page = (
+        mail.greeting(w["hello"].format(name=name))
+        + mail.paragraph(w["changed"].format(email=mail.escape(email)))
+        + mail.paragraph(w["not_you"].format(reset=_reset_link(w), help=mail.help_center(language)))
+    )
+    mail.send(
+        subject=text["done_subject"],
+        to=old,
+        language=language,
+        text=text["done_body"].format(name=name, email=email),
+        body_html=page,
         fail_silently=True,
     )
