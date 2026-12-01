@@ -80,6 +80,13 @@ ADMIN_URL = env("ADMIN_URL", default="http://localhost:3000")
 STOREFRONT_URL = env("STOREFRONT_URL", default="http://localhost:3001")
 # The look of the mails: pictures are fetched by the reader's mail program, so this must be an address anyone can open
 # (the logo and the social icons the old system served from its public/images folder).
+# The Amazon S3 bucket of the old system. The API does not store anything in it (uploads go to the server's disk, see
+# apps/uploads/storage.py); these are read only by `manage.py check_s3`, which tells whether the keys and the bucket work.
+AWS_ACCESS_KEY_ID = env("AWS_ACCESS_KEY_ID", default="")
+AWS_SECRET_ACCESS_KEY = env("AWS_SECRET_ACCESS_KEY", default="")
+AWS_DEFAULT_REGION = env("AWS_DEFAULT_REGION", default="")
+AWS_BUCKET = env("AWS_BUCKET", default="")
+AWS_URL = env("AWS_URL", default="")
 EMAIL_ASSET_BASE_URL = env("EMAIL_ASSET_BASE_URL", default="https://api.pantheia.com/public/images")
 HELP_CENTER_URL = env("HELP_CENTER_URL", default="https://pantheia.com/help-center")
 SUPPORT_EMAIL = env("SUPPORT_EMAIL", default="support@pantheia.com")
