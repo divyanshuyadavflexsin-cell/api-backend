@@ -1,10 +1,9 @@
 """Reading staff members for the admin (Laravel `StaffController@Get`: two copies of a 100 line query, a total that was
 only the size of the page, and a filter that hid every switched off member so they could never be switched back on)."""
 
-from django.db.models import Q
-
 from apps.common.api import ListParams, laravel_datetime
 from apps.common.files import profile_image_url
+from apps.common.search import words_match
 from apps.vendors.models import StoreAddress, StoreStaff
 
 from .models import Role, StaffMember, User
@@ -39,10 +38,7 @@ def list_staff(
         members = members.filter(first_name__istartswith=params.alphabet)
     if params.keyword:
         members = members.filter(
-            Q(first_name__icontains=params.keyword)
-            | Q(last_name__icontains=params.keyword)
-            | Q(mobile__icontains=params.keyword)
-            | Q(user__email__icontains=params.keyword)
+            words_match(params.keyword, "first_name", "last_name", "mobile", "user__email", "employee_position_name")
         )
     total = members.count()
     column = SORT_COLUMNS.get(params.order_by, "user_id")

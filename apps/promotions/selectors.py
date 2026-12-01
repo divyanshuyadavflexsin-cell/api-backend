@@ -1,8 +1,8 @@
-from django.db.models import Q
 from django.utils import timezone
 
 from apps.catalog.models import Product, ProductDescription
 from apps.common.api import ListParams, laravel_datetime
+from apps.common.search import words_match
 from apps.vendors.models import StoreAddress
 
 from .models import PromoCode, PromoCodeProduct, Recurrence
@@ -90,8 +90,7 @@ def records(promos: list[PromoCode], language_id: int, *, schedule_count: int = 
 def list_promo_codes(*, user, params: ListParams, language_id: int) -> tuple[list[dict], int]:
     qs = promo_codes_visible_to(user)
     if params.keyword:
-        word = params.keyword
-        qs = qs.filter(Q(name__icontains=word) | Q(coupon_code__icontains=word) | Q(description__icontains=word))
+        qs = qs.filter(words_match(params.keyword, "name", "coupon_code", "description"))
     if params.alphabet:
         qs = qs.filter(name__istartswith=params.alphabet)
     total = qs.count()

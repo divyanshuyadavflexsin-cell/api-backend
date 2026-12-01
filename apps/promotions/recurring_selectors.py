@@ -6,6 +6,7 @@ from apps.accounts.models import User
 from apps.accounts.role_selectors import owner_ids_named, person_names
 from apps.catalog.models import Product, ProductDescription
 from apps.common.api import ListParams, laravel_datetime
+from apps.common.search import each_word
 from apps.vendors.models import StoreAddress, UserBusinessDetail
 
 from .models import Recurrence, RecurringPromo
@@ -116,17 +117,20 @@ def list_recurring_promos(*, user, params: ListParams, language_id: int) -> tupl
         user__is_deleted=False, user__user_type__in=["admin", "sub_admin", "supplier"]
     )
     if params.keyword:
-        word = params.keyword
-        owners = [int(i) for i in owner_ids_named(word)]
-        by_business = UserBusinessDetail.objects.filter(
-            Q(business_name__icontains=word) | Q(store_name__icontains=word)
-        ).values("user_id")
-        qs = qs.filter(
-            Q(name__icontains=word)
-            | Q(user_id__in=owners)
-            | Q(user__email__icontains=word)
-            | Q(user_id__in=by_business)
-        )
+
+        def one(word: str) -> Q:
+            owners = [int(i) for i in owner_ids_named(word)]
+            by_business = UserBusinessDetail.objects.filter(
+                Q(business_name__icontains=word) | Q(store_name__icontains=word)
+            ).values("user_id")
+            return (
+                Q(name__icontains=word)
+                | Q(user_id__in=owners)
+                | Q(user__email__icontains=word)
+                | Q(user_id__in=by_business)
+            )
+
+        qs = qs.filter(each_word(params.keyword, one))
     total = qs.count()
     column = params.order_by if params.order_by in SORTABLE else "id"
     page = list(

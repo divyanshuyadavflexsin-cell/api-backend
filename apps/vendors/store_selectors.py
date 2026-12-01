@@ -6,11 +6,12 @@ Here the list is paged on the server and carries only what a row shows. The full
 separately (`store_detail.py`).
 """
 
-from django.db.models import OuterRef, Q, QuerySet, Subquery, Value
+from django.db.models import OuterRef, QuerySet, Subquery, Value
 from django.db.models.functions import Coalesce, NullIf, Trim
 
 from apps.catalog.product_scopes import stores_visible_to
 from apps.common.api import ListParams
+from apps.common.search import words_match
 
 from .models import StoreAddress
 
@@ -58,9 +59,7 @@ def list_stores(
     if params.alphabet:
         qs = qs.filter(name__istartswith=params.alphabet)
     if params.keyword:
-        qs = qs.filter(
-            Q(email__icontains=params.keyword) | Q(mobile__icontains=params.keyword) | Q(name__icontains=params.keyword)
-        )
+        qs = qs.filter(words_match(params.keyword, "email", "mobile", "name"))
     total = qs.count()
     column = SORT_COLUMNS.get(params.order_by, "id")
     page = qs.order_by(f"{'-' if params.descending else ''}{column}", "-id")[

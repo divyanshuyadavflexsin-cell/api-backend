@@ -1,10 +1,9 @@
 """Reading sub admins for the admin (Laravel `SubAdminController@Listing`: one 100 column query written twice and a
 `dd()` in the error branch that printed the exception to whoever called)."""
 
-from django.db.models import Q
-
 from apps.common.api import ListParams, laravel_datetime
 from apps.common.files import profile_image_url
+from apps.common.search import words_match
 
 from .models import Role, Subadmin, User
 from .people import role_id_of
@@ -34,9 +33,7 @@ def list_subadmins(
         rows = rows.filter(first_name__istartswith=params.alphabet)
     if params.keyword:
         rows = rows.filter(
-            Q(first_name__icontains=params.keyword)
-            | Q(last_name__icontains=params.keyword)
-            | Q(user__email__icontains=params.keyword)
+            words_match(params.keyword, "first_name", "last_name", "user__email", "employee_position_name")
         )
     total = rows.count()
     column = SORT_COLUMNS.get(params.order_by, "id")

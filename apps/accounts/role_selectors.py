@@ -6,6 +6,7 @@ import json
 from django.db.models import Q, QuerySet
 
 from apps.common.api import ListParams, laravel_datetime
+from apps.common.search import each_word
 
 from .models import Role, StaffMember, Subadmin, User
 from .role_catalog import catalog_for, template
@@ -37,9 +38,10 @@ def person_names(user_ids: list[int]) -> dict[str, str]:
 
 def owner_ids_named(keyword: str) -> list[str]:
     """The ids of the people whose name contains the keyword (for searching roles by who created them)."""
-    ids: set[int] = set(User.objects.filter(first_name__icontains=keyword).values_list("pk", flat=True))
+    named = Q(first_name__icontains=keyword) | Q(last_name__icontains=keyword)
+    ids: set[int] = set(User.objects.filter(named).values_list("pk", flat=True))
     for model in (StaffMember, Subadmin):
-        ids |= set(model.objects.filter(first_name__icontains=keyword).values_list("user_id", flat=True))
+        ids |= set(model.objects.filter(named).values_list("user_id", flat=True))
     return [str(i) for i in ids]
 
 
@@ -48,8 +50,7 @@ def list_roles(*, user, country_id: int, params: ListParams, role_id: int | None
     if role_id:
         qs = qs.filter(pk=role_id)
     if params.keyword:
-        owner_matches = owner_ids_named(params.keyword)
-        qs = qs.filter(Q(name__icontains=params.keyword) | Q(guard_name__in=owner_matches))
+        qs = qs.filter(each_word(params.keyword, lambda w: Q(name__icontains=w) | Q(guard_name__in=owner_ids_named(w))))
     total = qs.count()
     if params.order_by == "createdby":
         column = "guard_name"
