@@ -40,7 +40,7 @@ class PromoError(ValueError):
     """A refusal with a message that is safe to show the admin."""
 
 
-def _text(value, label: str, *, required: bool, limit: int = 255) -> str | None:
+def text_field(value, label: str, *, required: bool, limit: int = 255) -> str | None:
     text = "" if value is None else str(value).strip()
     if not text:
         if required:
@@ -51,7 +51,7 @@ def _text(value, label: str, *, required: bool, limit: int = 255) -> str | None:
     return text
 
 
-def _number(value, label: str, *, minimum: Decimal | None = None) -> Decimal | None:
+def number_field(value, label: str, *, minimum: Decimal | None = None) -> Decimal | None:
     if value is None or value == "" or str(value).lower() in ("na", "infinite", "indefinitely"):
         return None
     try:
@@ -65,8 +65,8 @@ def _number(value, label: str, *, minimum: Decimal | None = None) -> Decimal | N
     return number.quantize(Decimal("0.01"))
 
 
-def _count(value, label: str) -> int | None:
-    number = _number(value, label, minimum=Decimal(1))
+def count_field(value, label: str) -> int | None:
+    number = number_field(value, label, minimum=Decimal(1))
     if number is None:
         return None
     if number != number.to_integral_value() or number > 1_000_000_000:
@@ -88,7 +88,7 @@ def _moment(value, label: str, *, end_of_day: bool = False) -> datetime | None:
 
 
 def _recurrence(raw, days_raw) -> tuple[str | None, int | None]:
-    title = _text(raw, "recurrence", required=False)
+    title = text_field(raw, "recurrence", required=False)
     if title is None:
         return None, None
     found = next((r for r in Recurrence.objects.all() if r.title.strip().lower() == title.lower()), None)
@@ -96,13 +96,13 @@ def _recurrence(raw, days_raw) -> tuple[str | None, int | None]:
         raise PromoError("The selected recurrence is invalid.")
     if found.title.strip().lower() == "daily":
         return found.title, None  # it runs every day, so there is no window to choose
-    days = _count(days_raw, "recurring days")
+    days = count_field(days_raw, "recurring days")
     if days is not None and days > found.days:
         raise PromoError(f"The recurring days cannot be more than {found.days} for {found.title}.")
     return found.title, days
 
 
-def _products(raw, user) -> list[int]:
+def product_ids_for(raw, user) -> list[int]:
     """Product ids the user may use. A product that has been deleted since is dropped, one of someone else's refused."""
     if not isinstance(raw, list):
         raise PromoError("The product ids field is required.")
@@ -146,20 +146,20 @@ def clean(data: dict, user, *, current: PromoCode | None = None) -> dict:
         }
         data = {**base, **{k: data[k] for k in FIELDS if k in data}}
 
-    name = _text(data.get("name"), "name", required=True)
-    code = _text(data.get("coupon_code"), "coupon code", required=True)
+    name = text_field(data.get("name"), "name", required=True)
+    code = text_field(data.get("coupon_code"), "coupon code", required=True)
     if PromoCode.objects.filter(coupon_code__iexact=code).exclude(pk=current.pk if current else None).exists():
         raise PromoError("The coupon code has already been taken.")
     kind = str(data.get("type") or "").strip().lower()
     kind = "fixed" if kind == "fix" else kind
     if kind not in ("fixed", "percentage"):
         raise PromoError("The selected type is invalid.")
-    value = _number(data.get("value"), "value", minimum=Decimal("0.01"))
+    value = number_field(data.get("value"), "value", minimum=Decimal("0.01"))
     if value is None:
         raise PromoError("The value field is required.")
     if kind == "percentage" and value > 100:
         raise PromoError("A percentage cannot be more than 100.")
-    cap = _number(data.get("max_value"), "max amount", minimum=Decimal(1)) if kind == "percentage" else None
+    cap = number_field(data.get("max_value"), "max amount", minimum=Decimal(1)) if kind == "percentage" else None
     start = _moment(data.get("start_date"), "start date")
     end = _moment(data.get("end_date"), "end date", end_of_day=True)
     if start and end and end.date() < start.date():
@@ -171,18 +171,18 @@ def clean(data: dict, user, *, current: PromoCode | None = None) -> dict:
     return {
         "name": name,
         "coupon_code": code,
-        "description": _text(data.get("description"), "description", required=False, limit=5000),
+        "description": text_field(data.get("description"), "description", required=False, limit=5000),
         "type": kind,
         "value": value,
         "max_value": cap,
-        "max_frequency": _count(data.get("max_frequency"), "max frequency"),
-        "max_user_frequency": _count(data.get("max_user_frequency"), "max frequency per user"),
+        "max_frequency": count_field(data.get("max_frequency"), "max frequency"),
+        "max_user_frequency": count_field(data.get("max_user_frequency"), "max frequency per user"),
         "start_date": start,
         "end_date": end,
         "recurrence": recurrence,
         "recurring_days": days,
         "status": bool(status),
-        "product_ids": _products(data.get("product_ids"), user),
+        "product_ids": product_ids_for(data.get("product_ids"), user),
     }
 
 

@@ -2,6 +2,7 @@ import json
 from datetime import date, timedelta
 
 import pytest
+from django.db import connection
 from rest_framework.test import APIClient
 
 from apps.accounts.models import Role, User
@@ -23,6 +24,8 @@ def world(db):
     Language.objects.create(id=1, language_name="English", language_code="en", sort_order=1)
     for pk, title, days in ((1, "Daily", 1), (2, "Weekly", 7), (4, "Monthly", 30), (10, "Fortnight plus", 20)):
         Recurrence.objects.create(id=pk, title=title, days=days)
+    with connection.cursor() as cursor:  # rows made with chosen ids leave the id counter behind
+        cursor.execute("SELECT setval(pg_get_serial_sequence('recurrences', 'id'), 100)")
 
 
 def make(user_type, email, role=None):
