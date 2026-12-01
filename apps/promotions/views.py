@@ -129,7 +129,10 @@ class RecurrenceListView(APIView):
     }
 
     def get(self, request):
-        records, total = recurrences.list_recurrences(ListParams.from_request(request, default_desc=False))
+        records, total = recurrences.list_recurrences(
+            # The forms ask for everything (is_limit=0) and want it oldest first; the page lists newest first.
+            ListParams.from_request(request, default_desc=request.query_params.get("is_limit") != "0")
+        )
         return Response(
             {
                 "status": True,

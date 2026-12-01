@@ -180,10 +180,11 @@ def test_a_customer_and_a_signed_out_caller_are_refused():
 
 
 # ------------------------------------------------------------------------------------------ the Recurrence page
-def test_recurrence_choices_are_listed_oldest_first_and_searched():
+def test_recurrences_are_listed_newest_first_but_the_choices_of_a_form_oldest_first_and_searched():
     boss = vendor("boss@example.com")
     client = api(boss)
-    assert [r["title"] for r in client.get(REC).json()["records"]] == ["Daily", "Weekly", "Monthly", "Fortnight plus"]
+    assert [r["title"] for r in client.get(REC).json()["records"]] == ["Fortnight plus", "Monthly", "Weekly", "Daily"]
+    assert [r["title"] for r in client.get(REC, {"is_limit": 0}).json()["records"]][0] == "Daily"
     assert [r["title"] for r in client.get(REC, {"keyword": "week"}).json()["records"]] == ["Weekly"]
     assert [r["title"] for r in client.get(REC, {"is_limit": 0}).json()["data"]][0] == "Daily"
 
@@ -241,3 +242,18 @@ def test_a_recurrence_in_use_cannot_be_deleted_and_a_rename_follows_into_promo_c
     assert PromoCode.objects.get(coupon_code="C1").recurrence == "Every month"  # the code kept its recurrence
     shorter = client.put(f"{REC}/4", {"title": "Every month", "days": 10}, format="json").json()
     assert shorter["status"] is False and "longer than 10 days" in shorter["message"]
+
+
+def test_rows_saved_by_laravel_with_the_products_encoded_twice_are_read():
+    boss = vendor("boss@example.com")
+    tea = product(boss)
+    twice = json.dumps(json.dumps({str(tea.store_id): [tea.pk]}))
+    promo = RecurringPromo.objects.create(
+        user=boss, name="old", start_date="2030-01-01", value=1, type="percentage", firstvalue=1,
+        firsttype="percentage", recurrence="1,3", product_json=twice,
+    )  # fmt: skip
+    record = api(boss).get(f"{URL}/{promo.pk}").json()["data"]
+    assert record["product_ids"] == [tea.pk] and record["product_json"][0]["products"][0]["product_name"] == "Tea"
+    kept = api(boss).put(f"{URL}/{promo.pk}", {"name": "renamed"}, format="json").json()["data"]
+    assert kept["product_ids"] == [tea.pk]  # saving again keeps the products
+    assert json.loads(RecurringPromo.objects.get(pk=promo.pk).product_json) == {str(tea.store_id): [tea.pk]}

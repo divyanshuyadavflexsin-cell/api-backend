@@ -16,9 +16,12 @@ SORTABLE = {"id", "name", "start_date", "value", "type", "status", "created_at"}
 
 
 def _stored(promo: RecurringPromo) -> dict[str, list[int]]:
-    """{"store id": [product ids]}, as saved."""
+    """{"store id": [product ids]}, as saved. Laravel saved most rows twice-encoded (a JSON text inside JSON), so a
+    text that decodes to a text is decoded once more. New rows are saved plainly; Laravel reads both."""
     try:
         data = json.loads(promo.product_json or "{}")
+        if isinstance(data, str):
+            data = json.loads(data)
     except ValueError:
         return {}
     if not isinstance(data, dict):

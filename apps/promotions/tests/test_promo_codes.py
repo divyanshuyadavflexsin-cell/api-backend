@@ -240,7 +240,7 @@ def test_a_customer_and_a_signed_out_caller_are_refused():
 
 def test_the_recurrence_choices():
     boss = vendor("boss@example.com")
-    titles = [r["title"] for r in api(boss).get("/api/v1/recurrences").json()["data"]]
+    titles = [r["title"] for r in api(boss).get("/api/v1/recurrences", {"is_limit": 0}).json()["data"]]
     assert titles == ["Daily", "Weekly", "Monthly", "Fortnight plus"]
 
 
