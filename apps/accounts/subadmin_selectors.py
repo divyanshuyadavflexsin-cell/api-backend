@@ -8,6 +8,7 @@ from apps.common.files import profile_image_url
 
 from .models import Role, Subadmin, User
 from .people import role_id_of
+from .role_selectors import person_names
 from .subadmin_scopes import subadmin_users_visible_to
 
 SORT_COLUMNS = {
@@ -45,11 +46,13 @@ def list_subadmins(
         ]
     )
     roles = dict(Role.objects.filter(pk__in={p for m in page if (p := role_id_of(m))}).values_list("pk", "name"))
-    bosses = {u.pk: u for u in User.objects.filter(pk__in={m.created_by for m in page if m.created_by})}
-    return [_record(m, roles, bosses) for m in page], total
+    boss_ids = [m.created_by for m in page if m.created_by]
+    bosses = {u.pk: u for u in User.objects.filter(pk__in=boss_ids)}
+    names = person_names(boss_ids)
+    return [_record(m, roles, bosses, names) for m in page], total
 
 
-def _record(m: Subadmin, roles: dict[int, str], bosses: dict[int, User]) -> dict:
+def _record(m: Subadmin, roles: dict[int, str], bosses: dict[int, User], names: dict[str, str]) -> dict:
     position = role_id_of(m)
     boss = bosses.get(m.created_by or 0)
     return {
@@ -81,7 +84,7 @@ def _record(m: Subadmin, roles: dict[int, str], bosses: dict[int, User]) -> dict
         "address_2": m.address_2,
         "status": 1 if m.user.status else 0,  # 0: switched off
         "subadmin_status": 1 if m.subadmin_status else 0,  # 0: saved as a draft, not finished
-        "created_by": f"{boss.first_name or ''} {boss.last_name or ''}".strip() if boss else "",
+        "created_by": names.get(str(m.created_by), "") if boss else "",
         "created_by_email": boss.email if boss else None,
         "created_at": laravel_datetime(m.created_at),
     }
