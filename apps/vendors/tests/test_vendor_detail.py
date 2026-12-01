@@ -66,8 +66,6 @@ def test_missing_parts_are_null_and_only_staff_with_the_permission_see_a_vendor_
     )
     assert api(admin, 2).get(URL + f"admin/vendor-details/{v.pk}").json()["status"] is False  # another country
     assert api(admin, 1).get(URL + "admin/vendor-details/99999").json()["status"] is False
-    assert (
-        api(module("supplier", "boss@example.com")).get(URL + f"admin/vendor-details/{v.pk}").json()["status"] is False
-    )
-    assert api(make("supplier", "nope@example.com")).get(URL + f"admin/vendor-details/{v.pk}").status_code == 403
+    assert api(module("vendor", "boss@example.com")).get(URL + f"admin/vendor-details/{v.pk}").json()["status"] is False
+    assert api(make("vendor", "nope@example.com")).get(URL + f"admin/vendor-details/{v.pk}").status_code == 403
     assert APIClient().get(URL + f"admin/vendor-details/{v.pk}").status_code == 401

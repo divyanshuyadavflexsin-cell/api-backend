@@ -41,7 +41,7 @@ def model_ref(table: str) -> str:
     return f"{R.APP_OF[table]}.{class_name(table)}"
 
 
-def default_literal(col: dict, kind: str):
+def default_literal(col: dict, kind: str, table: str = "", name: str = ""):
     d = col["default"]
     if d is None or "CURRENT_TIMESTAMP" in str(d).upper():
         return None
@@ -54,7 +54,7 @@ def default_literal(col: dict, kind: str):
     if kind == "decimal":
         return f'Decimal("{d}")'
     if kind == "str":
-        return repr(str(d))
+        return repr(R.ENUM_VALUE_RENAMES.get((table, name), {}).get(str(d), str(d)))
     return None
 
 
@@ -72,7 +72,8 @@ def plain_field(table: str, col: dict) -> tuple[str, str]:
         digits, places = fix.split(":")[1].split(",")
         return f"models.DecimalField(max_digits={digits}, decimal_places={places}, ", "none"
     if typ == "enum":
-        values = [v.replace("''", "'") for v in col["enum"]]
+        renames = R.ENUM_VALUE_RENAMES.get((table, name), {})
+        values = [renames.get(v, v) for v in (v.replace("''", "'") for v in col["enum"])]
         if tuple(values) in BOOL_ENUMS:
             return "models.BooleanField(", "bool"
         choices = ", ".join(repr((v, v)) for v in values)
@@ -179,9 +180,9 @@ def build_table(table: str) -> str:
         nullable = c["nullable"] or (table, n) in R.TYPE_FIXES or (table, n) in R.NULLABLE_COLUMNS
         if nullable:
             opts += ["null=True", "blank=True"]
-        default = default_literal(c, kind) if not nullable else None
+        default = default_literal(c, kind, table, n) if not nullable else None
         if default is None and c["default"] is not None and not nullable and kind != "none":
-            default = default_literal(c, kind)
+            default = default_literal(c, kind, table, n)
         if default is not None:
             opts.append(f"default={default}")
             uses_decimal |= default.startswith("Decimal(")

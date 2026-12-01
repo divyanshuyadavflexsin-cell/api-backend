@@ -53,6 +53,8 @@ ACCESS_TOKEN_DAYS = env.int("ACCESS_TOKEN_DAYS", default=7)
 # Files uploaded through the API (task B7). Served by the web server in production, by Django in development.
 UPLOAD_ROOT = BASE_DIR / "media" / "images"
 UPLOAD_DIR_NAME = "uploads"
+# A vendor applicant has no login yet: the sign-up token that proves "this is my application" lives this long.
+ONBOARDING_TOKEN_HOURS = env.int("ONBOARDING_TOKEN_HOURS", default=72)
 # Mail. Either EMAIL_URL (smtp://user:pass@host:587), or the MAIL_* names the Laravel .env used (MAIL_HOST, MAIL_PORT,
 # MAIL_USERNAME, MAIL_PASSWORD, MAIL_ENCRYPTION), so an existing .env keeps working. With neither, development prints
 # the emails in the console.
@@ -162,6 +164,8 @@ REST_FRAMEWORK = {
         "signup": "20/hour",  # creating accounts
         "profile": "60/hour",  # a signed-in shopper changing profile, address or pickup details
         "upload": "30/hour",  # profile pictures
+        "checkout": "600/hour",  # the checkout page, payment preview and promo code of a signed-in shopper
+        "order": "20/hour",  # placing an order (a charge): a stolen card cannot be tried hundreds of times
     },
     # How many reverse proxies sit in front of Django. 0 = trust REMOTE_ADDR only. A wrong (too big) number lets a
     # caller choose their own IP with an `X-Forwarded-For` header and walk around every rate limit. Set it in .env.

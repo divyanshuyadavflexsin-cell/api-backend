@@ -58,10 +58,12 @@ def _is_word_zip(data: bytes) -> bool:
         return False
 
 
-def save_document(upload) -> dict:
+def save_document(upload, *, directory: str = DOCUMENT_DIR_NAME, secret_name: bool = False) -> dict:
     """Stores a store paper (picture, PDF or Word file) after checking what it really is, whatever its name says.
 
-    Laravel accepted a file by the extension in its name and kept the client's own file name."""
+    Laravel accepted a file by the extension in its name and kept the client's own file name.
+    `secret_name` stores it under a random 128-bit name (identity papers: nobody can guess the link, and the name of the
+    person never appears in it). The cleaned original name comes back as `original_name` for showing to its owner."""
     if upload.size > MAX_BYTES:
         raise UploadError("The file must not exceed 10MB.")
     data = upload.read()
@@ -85,8 +87,9 @@ def save_document(upload) -> dict:
             raise UploadError(f"The file is not a valid {claimed.upper()} file.")
         if claimed == "docx" and not _is_word_zip(data):
             raise UploadError("The file is not a valid DOCX file.")
-    folder = settings.UPLOAD_ROOT / DOCUMENT_DIR_NAME
+    folder = settings.UPLOAD_ROOT / directory
     folder.mkdir(parents=True, exist_ok=True)
-    name = f"{uuid.uuid4().hex[:8]}_{_clean_name(original, extension)}"
+    readable = _clean_name(original, extension)
+    name = f"{uuid.uuid4().hex}.{extension}" if secret_name else f"{uuid.uuid4().hex[:8]}_{readable}"
     (folder / name).write_bytes(data)
-    return {"image_name": name, "dir_name": DOCUMENT_DIR_NAME}
+    return {"image_name": name, "dir_name": directory, "original_name": readable}

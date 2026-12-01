@@ -122,7 +122,7 @@ def vendors_for_filter(user: User, country_id: int) -> list[dict]:
     if user.user_type not in ("admin", "sub_admin"):
         return []
     # As in Laravel: a vendor belongs to the country on their own account (not to wherever their stores are).
-    vendors = User.objects.filter(user_type="supplier", is_deleted=False, country_id=country_id).order_by(
+    vendors = User.objects.filter(user_type="vendor", is_deleted=False, country_id=country_id).order_by(
         "first_name", "id"
     )
     return [

@@ -24,6 +24,7 @@ if settings.DEBUG:
 
     urlpatterns += static("/images/", document_root=settings.UPLOAD_ROOT)
     urlpatterns += static("/storage/store_documents/", document_root=settings.UPLOAD_ROOT / "store_documents")
+    urlpatterns += static("/storage/documents/", document_root=settings.UPLOAD_ROOT / "documents")
     from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 
     urlpatterns += [

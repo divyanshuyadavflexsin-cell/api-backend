@@ -103,7 +103,7 @@ def test_php_serialized_attribute_choices_are_read():
 
 def test_each_user_sees_only_the_order_items_of_their_own_products_and_their_country(world):
     admin, buyer = person("admin", "admin@example.com"), person("user", "buyer@example.com")
-    vera, wes = person("supplier", "vera@example.com"), person("supplier", "wes@example.com")
+    vera, wes = person("vendor", "vera@example.com"), person("vendor", "wes@example.com")
     mine, theirs = product(world, "Mine", vera), product(world, "Theirs", wes)
     pana = product(world, "Pana", wes, country="panama")
     order(world, buyer, [(mine, 2, "10"), (theirs, 1, "5")], code="A1")
@@ -130,7 +130,7 @@ def test_the_list_filters_by_status_group_store_keyword_and_age(world):
     admin, buyer, vera = (
         person("admin", "admin@example.com"),
         person("user", "b@example.com"),
-        person("supplier", "v@e.com"),
+        person("vendor", "v@e.com"),
     )
     p1, p2 = product(world, "Alpha", vera), product(world, "Beta", vera)
     _, (a,) = order(world, buyer, [(p1, 1, "1")], code="X1")
@@ -155,7 +155,7 @@ def test_order_details_use_the_line_price_and_quantity_ordered_and_the_attribute
     admin, buyer, vera = (
         person("admin", "admin@example.com"),
         person("user", "b@example.com"),
-        person("supplier", "v@e.com"),
+        person("vendor", "v@e.com"),
     )
     p = product(world, "Shirt", vera)
     Product.objects.filter(pk=p.pk).update(
@@ -183,7 +183,7 @@ def test_order_details_use_the_line_price_and_quantity_ordered_and_the_attribute
     assert (line["quantity"], line["price"], line["line_total"]) == (2, "6.25", "12.50")
     assert line["attributes"] == [{"attribute_name": "Size", "attribute_value": "Large"}]
     assert body["customer"]["address"]["full_name"] == "Bea Buyer" and body["customer"]["self_pickup"] is None
-    assert api(person("supplier", "other@example.com")).get(URL + "admin/order-detail/D1").json()["status"] is False
+    assert api(person("vendor", "other@example.com")).get(URL + "admin/order-detail/D1").json()["status"] is False
     assert api(vera).get(URL + "admin/order-detail/D1").json()["status"] is True
     assert api(admin).get(URL + "admin/order-detail/NOPE").status_code == 404
 
@@ -192,7 +192,7 @@ def test_a_pickup_order_shows_the_receiver_that_belongs_to_it(world):
     admin, buyer, vera = (
         person("admin", "admin@example.com"),
         person("user", "b@example.com"),
-        person("supplier", "v@e.com"),
+        person("vendor", "v@e.com"),
     )
     p = product(world, "Cake", vera)
     early = SelfPickup.objects.create(
@@ -219,7 +219,7 @@ def test_status_only_moves_forward_stamps_the_date_and_notifies_the_customer(wor
     admin, buyer, vera = (
         person("admin", "admin@example.com"),
         person("user", "b@example.com"),
-        person("supplier", "v@e.com"),
+        person("vendor", "v@e.com"),
     )
     p = product(world, "Lamp", vera)
     _, (item,) = order(world, buyer, [(p, 1, "5")], code="T1")
@@ -241,7 +241,7 @@ def test_status_only_moves_forward_stamps_the_date_and_notifies_the_customer(wor
 
 def test_an_item_can_be_cancelled_until_it_is_delivered_and_only_by_someone_who_sees_it(world):
     buyer = person("user", "b@example.com")
-    vera, wes = person("supplier", "v@e.com"), person("supplier", "w@e.com")
+    vera, wes = person("vendor", "v@e.com"), person("vendor", "w@e.com")
     viewer = person("sub_admin", "view@example.com", ["VIEW"])
     p = product(world, "Lamp", vera)
     _, (item,) = order(world, buyer, [(p, 1, "5")], code="C1")
@@ -266,7 +266,7 @@ def test_a_pickup_order_is_delivered_only_with_its_code_and_wrong_codes_are_limi
     admin, buyer, vera = (
         person("admin", "admin@example.com"),
         person("user", "b@example.com"),
-        person("supplier", "v@e.com"),
+        person("vendor", "v@e.com"),
     )
     p = product(world, "Cake", vera)
     _, items = order(world, buyer, [(p, 1, "5"), (p, 1, "5")], code="K1", pickup=True, pickup_otp="654321")
@@ -312,7 +312,7 @@ def report_person(user_type, email, actions=("VIEW",)):
 
 def test_the_reports_add_up_the_whole_range_and_do_not_count_cancelled_items_as_sales(world):
     admin, buyer = person("admin", "admin@example.com"), person("user", "b@example.com")
-    vera, wes = report_person("supplier", "v@e.com"), report_person("supplier", "w@e.com")
+    vera, wes = report_person("vendor", "v@e.com"), report_person("vendor", "w@e.com")
     mine, theirs = product(world, "Mine", vera), product(world, "Theirs", wes)
     today = timezone.now()
     o1, (a1, b1) = order(world, buyer, [(mine, 2, "10"), (theirs, 1, "5")], code="R1")
@@ -345,7 +345,7 @@ def test_the_sales_report_gives_totals_days_and_best_sellers(world):
     admin, buyer, vera = (
         person("admin", "admin@example.com"),
         person("user", "b@example.com"),
-        person("supplier", "v@e.com"),
+        person("vendor", "v@e.com"),
     )
     big, small = product(world, "Big", vera), product(world, "Small", vera)
     order(world, buyer, [(big, 1, "100"), (small, 4, "5")], code="S1")
@@ -372,7 +372,7 @@ def test_report_dates_are_checked_and_only_roles_with_the_report_permission_may_
 
 
 def test_the_csv_export_has_every_row_and_writes_formula_looking_text_as_text(world):
-    admin, vera = person("admin", "admin@example.com"), person("supplier", "v@e.com")
+    admin, vera = person("admin", "admin@example.com"), person("vendor", "v@e.com")
     buyer = User.objects.create(
         email="b@e.com", user_type="user", status=1, first_name="=cmd()", last_name="x", country_id=1
     )

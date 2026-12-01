@@ -98,7 +98,7 @@ def _record(promo: RecurringPromo, look: _Lookups) -> dict:
         "vendor": {
             "vendor_id": promo.user_id,
             "vendor_name": look.names.get(str(promo.user_id), ""),
-            "user_type": ("vendor" if owner.user_type == "supplier" else owner.user_type) if owner else None,
+            "user_type": owner.user_type if owner else None,
             "email": owner.email if owner else None,
             "business_name": business.business_name if business else None,
             "store_name": business.store_name if business else None,
@@ -114,7 +114,7 @@ def records(promos: list[RecurringPromo], language_id: int) -> list[dict]:
 
 def list_recurring_promos(*, user, params: ListParams, language_id: int) -> tuple[list[dict], int]:
     qs = recurring_promos_visible_to(user).filter(
-        user__is_deleted=False, user__user_type__in=["admin", "sub_admin", "supplier"]
+        user__is_deleted=False, user__user_type__in=["admin", "sub_admin", "vendor"]
     )
     if params.keyword:
 

@@ -180,7 +180,8 @@ class Importer:
             clean = cv.strip_nul(text)
             if clean != text:
                 rep.unparsed[f"{col}: NUL characters removed"] += 1
-            return clean
+            # an enum value the new database spells differently (users.user_type: legacy "supplier" is now "vendor")
+            return reg.ENUM_VALUE_RENAMES.get((table, col), {}).get(clean, clean)
         else:
             return raw
 
@@ -335,7 +336,11 @@ class Importer:
                 elif kind == "true":
                     expected[key] = expected.get(key, 0) + (1 if str(raw) in ("1", "True") else 0)
                 elif kind == "len":
-                    expected[key] = expected.get(key, 0) + len(cv.strip_nul(str(raw)))
+                    text = cv.strip_nul(str(raw))
+                    text = self.spec.registry.ENUM_VALUE_RENAMES.get((table, col), {}).get(
+                        text, text
+                    )  # as it is stored
+                    expected[key] = expected.get(key, 0) + len(text)
                 else:
                     expected[key] = expected.get(key, 0) + Decimal(str(raw))
 

@@ -115,6 +115,10 @@ TYPE_FIXES: dict[tuple[str, str], str] = {
 }
 
 # Columns where the legacy int/varchar must become a boolean/small code even though the type says otherwise.
+# The legacy database called a vendor "supplier". The new one says "vendor" everywhere. This renames an enum VALUE:
+# the generator writes the new value into `choices` (and the default), the importer converts every legacy row.
+ENUM_VALUE_RENAMES: dict[tuple[str, str], dict[str, str]] = {("users", "user_type"): {"supplier": "vendor"}}
+
 FORCE_SMALL_INT: set[tuple[str, str]] = {("users", "status")}
 
 # Columns that are NOT booleans/ids even though the name suggests it, or need an owner decision.

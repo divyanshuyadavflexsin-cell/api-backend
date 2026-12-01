@@ -184,8 +184,8 @@ def assign_vendor_role(*, user, vendor_id, role_id) -> str:
     vendor = User.objects.filter(pk=int(vendor_id), is_deleted=False).first()
     if vendor is None:
         raise RoleError("Vendor not found!")
-    if vendor.user_type != "supplier":
-        raise RoleError("Provided user is not a vendor (supplier).")
+    if vendor.user_type != "vendor":
+        raise RoleError("Provided user is not a vendor.")
     role = Role.objects.filter(pk=int(role_id)).first()
     if role is None or not (role.guard_name or "").strip():
         raise RoleError("Role not found!")

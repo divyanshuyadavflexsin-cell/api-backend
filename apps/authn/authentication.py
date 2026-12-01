@@ -6,7 +6,7 @@ from .tokens import read_token
 def account_is_active(user) -> bool:
     """May this account use the panel? One rule for signing in and for every later request (a token must not outlive
     the account being switched off: Laravel kept it working until the token ended). Vendors keep status 2 as well."""
-    return user.status in ((1, 2) if user.user_type == "supplier" else (1,))
+    return user.status in ((1, 2) if user.user_type == "vendor" else (1,))
 
 
 class BearerTokenAuthentication(authentication.BaseAuthentication):

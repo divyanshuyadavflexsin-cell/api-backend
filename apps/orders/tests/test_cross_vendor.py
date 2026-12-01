@@ -24,7 +24,7 @@ def vendor(email, **extra_modules):
     ]
     role = Role.objects.create(name=f"r-{email}", guard_name="1", country_id=1, permission=json.dumps(permission))
     return User.objects.create(
-        email=email, user_type="supplier", status=1, first_name="P", last_name="Q", country_id=1, role=role.pk
+        email=email, user_type="vendor", status=1, first_name="P", last_name="Q", country_id=1, role=role.pk
     )
 
 

@@ -15,7 +15,7 @@ from dataclasses import dataclass
 
 from apps.accounts.models import Role
 
-PANEL_USER_TYPES = ("admin", "sub_admin", "staff", "supplier")  # customers ("user") never use the panel
+PANEL_USER_TYPES = ("admin", "sub_admin", "staff", "vendor")  # customers ("user") never use the panel
 
 
 @dataclass(frozen=True)

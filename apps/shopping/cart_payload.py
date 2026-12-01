@@ -149,14 +149,23 @@ def build(
     language_id: int,
     lat: float | None,
     lng: float | None,
+    only_product: int | None = None,
+    totals_out: dict | None = None,
+    extras: bool = True,
 ) -> tuple[dict, dict]:
-    """(`records`, `order_detials`) for the owner's cart, or for their "save for later" shelf."""
+    """(`records`, `order_detials`) for the owner's cart, or for their "save for later" shelf.
+
+    `only_product` limits it to one product (the checkout's "buy now"). `totals_out`, when given, is filled with the
+    unformatted numbers the order is priced from (subtotal, discounts, taxes, quantity, recurring totals), so the
+    checkout, the payment preview and the order itself all use the same figures."""
     model = item_model(owner)
     carts = list(owner.carts().filter(is_saved_for_later=1 if saved else 0).order_by("id"))
     lines: dict[int, object] = {}
     for line in model.objects.filter(cart__in=carts).order_by("id"):
         lines.setdefault(line.cart_id, line)
     carts = [c for c in carts if c.pk in lines]  # a cart without a line is skipped, as before
+    if only_product:
+        carts = [c for c in carts if lines[c.pk].product_id == only_product]
 
     product_ids = list({lines[c.pk].product_id for c in carts})
     products = {p.pk: p for p in Product.objects.filter(pk__in=product_ids, is_deleted=False)}
@@ -349,6 +358,17 @@ def build(
 
     settings_row = AppSetting.objects.filter(pk=1).first()
     discounts_rounded = php_round(discounts)
+    if totals_out is not None:
+        totals_out.update(
+            subtotal=subtotal,
+            discounts=discounts_rounded,
+            taxes=taxes,
+            quantity=quantity_total,
+            recurring=recurring_total,
+            next_recurring=next_total,
+            discount_type=discount_type,
+            tax_breakdown=tax_breakdown,
+        )
     total = php_round(subtotal - discounts_rounded)
     order_details = {
         "items_quantity": quantity_total,
@@ -367,11 +387,12 @@ def build(
         "next_order_discount": f"{next_total:.2f}",
         "recurring_details": list(offers.values()),
     }
-    records = {
-        "cart": cart_rows,
-        "items_in_your_shopping_list": _shopping_lists(owner, language_id),
-        "customer_also_viewed": _also_viewed(owner, country_id=country_id, language_id=language_id, lat=lat, lng=lng),
-    }
+    records = {"cart": cart_rows}
+    if extras:  # the cart page also draws the shopping lists and suggestions; the checkout does not
+        records["items_in_your_shopping_list"] = _shopping_lists(owner, language_id)
+        records["customer_also_viewed"] = _also_viewed(
+            owner, country_id=country_id, language_id=language_id, lat=lat, lng=lng
+        )
     return records, order_details
 
 

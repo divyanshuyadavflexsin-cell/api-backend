@@ -248,7 +248,7 @@ class User(AbstractBaseUser):
         max_length=9,
         choices=[
             ("user", "user"),
-            ("supplier", "supplier"),
+            ("vendor", "vendor"),
             ("admin", "admin"),
             ("sub_admin", "sub_admin"),
             ("staff", "staff"),

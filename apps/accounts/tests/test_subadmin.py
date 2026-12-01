@@ -145,7 +145,7 @@ def test_a_sub_admin_is_not_in_their_own_list_and_access_needs_the_permission():
     other = sub_admin_of(admin, "o@example.com", first="Other")
     names = NAMES(api(boss).get(URL + "subadmin/list", {"per_page": 50}))
     assert "Other" in names and boss.email not in names
-    assert api(make("supplier", "v@example.com")).get(URL + "subadmin/list").status_code == 403
+    assert api(make("vendor", "v@example.com")).get(URL + "subadmin/list").status_code == 403
     assert api(make("user", "c@example.com")).get(URL + "subadmin/list").status_code == 403
     assert APIClient().get(URL + "subadmin/list").status_code == 401
     assert other.pk
@@ -298,7 +298,7 @@ def test_updating_switching_off_and_the_email_that_cannot_change():
 def test_nobody_changes_an_admin_a_vendor_staff_or_themselves_through_the_sub_admin_calls():
     """Laravel `update_subadmin` changed the email of whatever user id it was given."""
     admin, boss = make("admin", "admin@example.com"), powered()
-    vendor, staff = make("supplier", "v@example.com"), make("staff", "st@example.com")
+    vendor, staff = make("vendor", "v@example.com"), make("staff", "st@example.com")
     role = given_role(boss)
     client = api(boss)
     for target in (admin, vendor, staff, boss):

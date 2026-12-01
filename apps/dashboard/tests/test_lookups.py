@@ -12,7 +12,7 @@ URL = "/api/v1/"
 
 
 def test_customers_and_products_are_only_the_ones_the_user_may_see(world):
-    admin, vera, wes = person("admin", "a@e.com"), person("supplier", "v@e.com"), person("supplier", "w@e.com")
+    admin, vera, wes = person("admin", "a@e.com"), person("vendor", "v@e.com"), person("vendor", "w@e.com")
     ann = User.objects.create(email="ann@e.com", first_name="Ann", last_name="A", user_type="user", status=1)
     bob = User.objects.create(email="bob@e.com", first_name="Bob", last_name="B", user_type="user", status=1)
     mine, theirs = product(world, "Mine", vera), product(world, "Theirs", wes)
@@ -67,7 +67,7 @@ def test_districts_townships_subcategories_and_demographic_options(world):
 
 
 def test_the_lookups_need_the_dashboard_permission(world):
-    nobody = api(person("supplier", "n@e.com", actions=()))
+    nobody = api(person("vendor", "n@e.com", actions=()))
     for path in ("vendor/products", "get-districts-by-country", "vendor/customer-age-gender", "get-subcategories"):
         assert nobody.get(URL + path).json()["status"] is False
     assert nobody.post(URL + "admin/vendor/customers", {}, format="json").json()["status"] is False

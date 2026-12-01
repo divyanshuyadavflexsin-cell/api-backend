@@ -35,9 +35,7 @@ GUEST = APIClient()
 
 @pytest.fixture
 def seller(world):
-    return User.objects.create(
-        email="seller@example.com", user_type="supplier", status=1, first_name="Sam", country_id=1
-    )
+    return User.objects.create(email="seller@example.com", user_type="vendor", status=1, first_name="Sam", country_id=1)
 
 
 def open_store(world, name="Shop", country="india", **kw):

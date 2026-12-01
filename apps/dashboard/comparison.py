@@ -255,7 +255,7 @@ def _top_vendors(windows: list[QuerySet], count: int) -> list[int]:
 def _first_vendors(country_id: int, count: int) -> list[int]:
     """The first active vendors of the country by id (the old dashboard drew these when none was picked)."""
     return list(
-        User.objects.filter(user_type="supplier", is_deleted=False, status=1, country_id=country_id)
+        User.objects.filter(user_type="vendor", is_deleted=False, status=1, country_id=country_id)
         .order_by("id")
         .values_list("pk", flat=True)[:count]
     )

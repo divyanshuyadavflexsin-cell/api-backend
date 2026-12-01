@@ -16,7 +16,7 @@ def order_items_visible_to(user, country_id: int) -> QuerySet:
     items = OrderItem.objects.filter(product__country_id=country_id, order__is_deleted=False)
     if user.user_type in ("admin", "sub_admin"):
         return items
-    if user.user_type in ("staff", "supplier"):
+    if user.user_type in ("staff", "vendor"):
         mine = Product.objects.filter(products_visible_to(user)).values("id")
         return items.filter(product_id__in=mine)
     return items.none()

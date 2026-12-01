@@ -11,7 +11,7 @@ from itertools import islice
 
 from apps.common.storefront import ascii_int, body, clean_text, value
 from apps.promotions.models import RecurringPromo
-from apps.promotions.recurring_selectors import product_ids_in
+from apps.promotions.recurring_offers import product_ids_in
 
 MAX_DETAILS = 100
 

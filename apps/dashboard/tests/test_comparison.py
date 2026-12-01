@@ -37,7 +37,7 @@ def totals(body, index=0):
 
 def test_two_periods_line_up_day_by_day_and_every_metric_adds_up(world):
     admin, a, b = person("admin", "a@e.com"), person("user", "a1@e.com"), person("user", "b1@e.com")
-    vera = person("supplier", "v@e.com")
+    vera = person("vendor", "v@e.com")
     mine = product(world, "Mine", vera)
     _, (i1, i2) = place(world, a, [(mine, 2, "10"), (mine, 1, "30")], when(2026, 3, 2), "C1")
     OrderItem.objects.filter(pk=i2.pk).update(status="cancelled")
@@ -68,7 +68,7 @@ def test_two_periods_line_up_day_by_day_and_every_metric_adds_up(world):
 
 def test_a_month_by_day_and_a_year_by_month_use_real_month_ends(world):
     admin, a = person("admin", "a@e.com"), person("user", "a1@e.com")
-    mine = product(world, "Mine", person("supplier", "v@e.com"))
+    mine = product(world, "Mine", person("vendor", "v@e.com"))
     place(world, a, [(mine, 1, "10")], when(2026, 2, 28), "F1")
     place(world, a, [(mine, 1, "20")], when(2026, 12, 31, 23), "F2")
     client = api(admin)
@@ -83,7 +83,7 @@ def test_a_month_by_day_and_a_year_by_month_use_real_month_ends(world):
 
 def test_each_filter_narrows_the_sales(world):
     admin = person("admin", "a@e.com")
-    vera, wes = person("supplier", "v@e.com"), person("supplier", "w@e.com")
+    vera, wes = person("vendor", "v@e.com"), person("vendor", "w@e.com")
     young = User.objects.create(
         email="y@e.com", user_type="user", status=1, country_id=1, gender="Female", dob=years_ago(date.today(), 30)
     )
@@ -125,7 +125,7 @@ def test_each_filter_narrows_the_sales(world):
 
 
 def test_a_vendor_compares_only_their_own_sales_whatever_they_ask_for(world):
-    vera, wes = person("supplier", "v@e.com"), person("supplier", "w@e.com")
+    vera, wes = person("vendor", "v@e.com"), person("vendor", "w@e.com")
     buyer = person("user", "b@e.com")
     mine, theirs = product(world, "Mine", vera), product(world, "Theirs", wes)
     place(world, buyer, [(mine, 1, "10"), (theirs, 1, "25")], when(2026, 6, 5), "H1")
@@ -146,7 +146,7 @@ def test_bad_requests_are_refused_with_a_message(world):
     assert "age group" in compare(client, ("2026-01-01", "2026-01-31", {"age_group": "1-2"}))["message"]
     assert "day or by month" in compare(client, ok_period, granularity="week")["message"]
     assert client.post(URL + "vendor/sales-comparison", {"granularity": "day"}, format="json").json()["status"] is False
-    assert compare(api(person("supplier", "n@e.com", actions=())), ok_period)["status"] is False
+    assert compare(api(person("vendor", "n@e.com", actions=())), ok_period)["status"] is False
 
 
 def test_the_age_groups_cover_every_adult_without_gaps():
@@ -159,7 +159,7 @@ def test_every_period_says_where_its_sales_came_from_and_the_parts_add_up_to_the
     admin, a, b = person("admin", "a@e.com"), person("user", "a1@e.com"), person("user", "b1@e.com")
     User.objects.filter(pk=a.pk).update(gender="male", dob=date(1990, 1, 1))
     User.objects.filter(pk=b.pk).update(gender="female")
-    vera, wes = person("supplier", "v@e.com"), person("supplier", "w@e.com")
+    vera, wes = person("vendor", "v@e.com"), person("vendor", "w@e.com")
     mine, theirs = product(world, "Mine", vera), product(world, "Theirs", wes)
     place(world, a, [(mine, 2, "10"), (theirs, 1, "30")], when(2026, 3, 2), "C1")
     place(world, b, [(mine, 1, "5")], when(2026, 3, 3), "C2")
@@ -177,7 +177,7 @@ def test_every_period_says_where_its_sales_came_from_and_the_parts_add_up_to_the
 
 def test_a_vendor_gets_no_vendor_breakdown_and_only_their_own_figures(world):
     a = person("user", "a1@e.com")
-    vera, wes = person("supplier", "v@e.com"), person("supplier", "w@e.com")
+    vera, wes = person("vendor", "v@e.com"), person("vendor", "w@e.com")
     mine, theirs = product(world, "Mine", vera), product(world, "Theirs", wes)
     place(world, a, [(mine, 1, "10"), (theirs, 1, "30")], when(2026, 3, 2), "C1")
 
@@ -190,7 +190,7 @@ def test_a_vendor_gets_no_vendor_breakdown_and_only_their_own_figures(world):
 
 def test_an_admin_can_ask_for_a_line_for_each_vendor_and_the_lines_add_up_to_the_combined_one(world):
     admin, a = person("admin", "a@e.com"), person("user", "a1@e.com")
-    vera, wes = person("supplier", "v@e.com"), person("supplier", "w@e.com")
+    vera, wes = person("vendor", "v@e.com"), person("vendor", "w@e.com")
     mine, theirs = product(world, "Mine", vera), product(world, "Theirs", wes)
     place(world, a, [(mine, 2, "10"), (theirs, 1, "30")], when(2026, 3, 2), "C1")
     place(world, a, [(mine, 1, "5")], when(2026, 3, 3), "C2")
@@ -221,7 +221,7 @@ def lines_of(client, periods):
 
 def test_a_picked_vendor_gets_a_line_even_when_they_sold_nothing_and_both_periods_draw_the_same_vendors(world):
     admin, a = person("admin", "a@e.com"), person("user", "a1@e.com")
-    vera, wes, quiet = person("supplier", "v@e.com"), person("supplier", "w@e.com"), person("supplier", "q@e.com")
+    vera, wes, quiet = person("vendor", "v@e.com"), person("vendor", "w@e.com"), person("vendor", "q@e.com")
     mine, theirs = product(world, "Mine", vera), product(world, "Theirs", wes)
     product(world, "Idle", quiet)
     place(world, a, [(mine, 1, "10")], when(2026, 3, 2), "C1")
@@ -246,16 +246,16 @@ def test_a_picked_vendor_gets_a_line_even_when_they_sold_nothing_and_both_period
 def test_with_no_vendors_picked_at_most_five_of_the_vendors_that_sold_are_drawn_the_biggest_first(world):
     admin, a = person("admin", "a@e.com"), person("user", "a1@e.com")
     for n in range(7):
-        seller = person("supplier", f"s{n}@e.com")
+        seller = person("vendor", f"s{n}@e.com")
         place(world, a, [(product(world, f"P{n}", seller), 1, str(10 + n))], when(2026, 3, 2), f"C{n}")
     lines = lines_of(api(admin), [{"from": "2026-03-01", "to": "2026-03-31"}])[0]
-    sold = list(User.objects.filter(user_type="supplier").order_by("-id").values_list("pk", flat=True))
+    sold = list(User.objects.filter(user_type="vendor").order_by("-id").values_list("pk", flat=True))
     assert lines == sold[:5]  # the dearer the item the more the vendor sold, and later vendors sold dearer items
 
 
 def test_many_products_come_back_as_the_biggest_ten_and_others_and_two_with_one_name_stay_apart(world):
     admin, a = person("admin", "a@e.com"), person("user", "a1@e.com")
-    vera = person("supplier", "v@e.com")
+    vera = person("vendor", "v@e.com")
     made = [product(world, "Same name" if n >= 12 else f"P{n}", vera) for n in range(14)]
     place(world, a, [(p, 1, str(10 + n)) for n, p in enumerate(made)], when(2026, 3, 2), "C1")
 

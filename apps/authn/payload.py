@@ -37,7 +37,7 @@ def _profile(user: User) -> dict:
         if staff:
             for key in out:
                 out[key] = getattr(staff, key)
-    elif user.user_type == "supplier":
+    elif user.user_type == "vendor":
         out.update(
             gender=user.gender,
             dob=user.dob,
@@ -82,7 +82,7 @@ def login_payload(user: User, token: str, expires_at: datetime) -> dict:
         "expires_at": expires_at.strftime("%Y-%m-%d %H:%M:%S"),
         "code": 200,
     }
-    if user.user_type in ("staff", "supplier"):
+    if user.user_type in ("staff", "vendor"):
         data.update(dob=profile["dob"], gender=profile["gender"], mobile=profile["mobile"])
     if user.user_type == "staff":
         data.update(

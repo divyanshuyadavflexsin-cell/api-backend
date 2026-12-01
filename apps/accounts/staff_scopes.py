@@ -17,7 +17,7 @@ def staff_users_visible_to(user, country_id: int) -> QuerySet:
         boss = StaffMember.objects.filter(user=user).values_list("created_by", flat=True).first()
         if boss:
             creators.add(int(boss))
-    elif user.user_type != "supplier":
+    elif user.user_type != "vendor":
         return users.none()
     mine = StaffMember.objects.filter(created_by__in=creators, is_deleted=False).values("user_id")
     return users.filter(pk__in=mine)

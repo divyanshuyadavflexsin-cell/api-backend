@@ -42,16 +42,16 @@ def perm(catalog=None, **modules):
     return out
 
 
-def supplier_with(**modules):
+def vendor_with(**modules):
     role = Role.objects.create(name="r", guard_name="1", country_id=1, permission=json.dumps(perm(**modules)))
-    return user("supplier", "s@example.com", role=role.pk, first="Sam")
+    return user("vendor", "s@example.com", role=role.pk, first="Sam")
 
 
 def test_the_server_gives_the_permission_template(db):
     admin = api(user())
     names = [m["name"] for m in admin.get("/api/v1/permission").json()["records"]]
     assert names == list(ADMIN_MODULES)
-    sup = api(supplier_with(**{"Role management": ["ADD", "EDIT", "VIEW"]}))
+    sup = api(vendor_with(**{"Role management": ["ADD", "EDIT", "VIEW"]}))
     records = sup.get("/api/v1/permission").json()["records"]
     assert [m["name"] for m in records] == list(OTHER_MODULES) and not any(m["is_checked"] for m in records)
 
@@ -118,7 +118,7 @@ def test_validation(db):
 
 
 def test_nobody_can_give_a_permission_they_do_not_have(db):
-    sup = supplier_with(**{"Role management": ["ADD", "EDIT", "VIEW"], "Product": ["VIEW"]})
+    sup = vendor_with(**{"Role management": ["ADD", "EDIT", "VIEW"], "Product": ["VIEW"]})
     client = api(sup)
     fine = {"name": "Viewer", "permission": perm(Product=["VIEW"])}
     assert client.post("/api/v1/role/create", fine, format="json").json()["status"] is True
@@ -134,11 +134,11 @@ def test_nobody_can_give_a_permission_they_do_not_have(db):
 
 def test_a_user_cannot_edit_or_delete_someone_elses_role_or_their_own(db):
     """Laravel let anyone change any role, so a staff member could give their own role every permission."""
-    boss = user("supplier", "boss@example.com", first="Boss")
+    boss = user("vendor", "boss@example.com", first="Boss")
     others = Role.objects.create(
         name="Theirs", guard_name=str(boss.pk), country_id=1, permission=json.dumps(perm(Product=["VIEW"]))
     )
-    me = supplier_with(**{"Role management": ["ADD", "EDIT", "VIEW", "DELETE"], "Product": ["VIEW"]})
+    me = vendor_with(**{"Role management": ["ADD", "EDIT", "VIEW", "DELETE"], "Product": ["VIEW"]})
     client = api(me)
     body = {"name": "Mine now", "permission": perm(Product=["VIEW"])}
     assert client.post(f"/api/v1/role/update/{others.pk}", body, format="json").json()["message"] == "Role not found."
@@ -202,7 +202,7 @@ def test_list_filters_and_sorting(db):
 
 
 def test_staff_see_their_own_and_their_creators_roles(db):
-    boss = user("supplier", "boss@example.com", first="Boss")
+    boss = user("vendor", "boss@example.com", first="Boss")
     staff = user("staff", "st@example.com", first="Stu")
     StaffMember.objects.create(user=staff, language_id=1, created_by=boss.pk)
     staff.role = Role.objects.create(
@@ -217,7 +217,7 @@ def test_staff_see_their_own_and_their_creators_roles(db):
 
 
 def test_permissions_are_enforced(db):
-    viewer = supplier_with(**{"Role management": ["VIEW"]})
+    viewer = vendor_with(**{"Role management": ["VIEW"]})
     client = api(viewer)
     assert client.get("/api/v1/roles").json()["status"] is True
     assert client.post("/api/v1/role/create", {"name": "x", "permission": perm()}, format="json").status_code == 403

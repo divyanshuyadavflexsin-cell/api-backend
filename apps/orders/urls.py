@@ -1,7 +1,8 @@
 from django.urls import path
 
+from . import customer_views as shopper
 from . import order_views as views
-from . import pickup_views
+from . import pickup_views, placement_views
 from . import report_views as reports
 
 urlpatterns = [
@@ -14,4 +15,10 @@ urlpatterns = [
     path("admin/sales-report", reports.SalesReportView.as_view()),
     path("order/change_status", views.OrderStatusView.as_view()),
     path("self-pickup/verify-otp", views.PickupVerifyView.as_view()),
+    path("my-orders", shopper.MyOrdersView.as_view()),
+    path("my-membership-orders", shopper.MyMembershipOrdersView.as_view()),
+    path("order/detail/<str:order_id>", shopper.OrderDetailView.as_view()),
+    path("order/cancel/<str:item_id>", shopper.CancelOrderView.as_view()),
+    path("re-order/products", shopper.ReOrderProductsView.as_view()),
+    path("payment/place_order", placement_views.PlaceOrderView.as_view()),
 ]

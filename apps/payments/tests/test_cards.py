@@ -25,7 +25,7 @@ def fake_gateway(settings, db):
     FakeGateway.customers, FakeGateway.created = {}, []
 
 
-def person(user_type="supplier", email="v@example.com", actions=ALL, **extra):
+def person(user_type="vendor", email="v@example.com", actions=ALL, **extra):
     permission = [
         {
             "name": "Payment Methods",
@@ -96,9 +96,10 @@ def test_the_card_endpoints_need_the_permission_and_a_panel_user():
     viewer = person(actions=["VIEW"], email="view@example.com")
     assert api(viewer).get(URL + "get/payment_method").status_code == 200
     assert api(viewer).get(URL + "payment/setup_intent").status_code == 403  # adding a card needs ADD
-    assert api(person(user_type="user", email="cust@example.com")).get(URL + "get/payment_method").status_code == 403
+    # a shopper uses the cards of their own Stripe customer with no role at all (the storefront checkout needs it)
+    assert api(person(user_type="user", email="cust@example.com")).get(URL + "get/payment_method").status_code == 200
     assert (
-        api(User.objects.create(email="n@e.com", user_type="supplier", status=1, country_id=1))
+        api(User.objects.create(email="n@e.com", user_type="vendor", status=1, country_id=1))
         .get(URL + "get/payment_method")
         .status_code
         == 403
@@ -148,18 +149,22 @@ def gateway(settings, **kwargs):
 
 def test_the_stripe_gateway_maps_cards_checks_the_owner_and_hides_stripe_errors(settings):
     g = gateway(settings)
-    assert g.list_cards("cus_1") == [
-        {
-            "id": "pm_1",
-            "brand": "visa",
-            "funding": "credit",
-            "last4": "4242",
-            "exp_month": 1,
-            "exp_year": 2031,
-            "name": "V W",
-            "default": True,
-        }
-    ]
+    listed = g.list_cards("cus_1")
+    assert len(listed) == 1
+    flat = {k: listed[0][k] for k in ("id", "brand", "funding", "last4", "exp_month", "exp_year", "name", "default")}
+    assert flat == {
+        "id": "pm_1",
+        "brand": "visa",
+        "funding": "credit",
+        "last4": "4242",
+        "exp_month": 1,
+        "exp_year": 2031,
+        "name": "V W",
+        "default": True,
+    }
+    # the storefront reads Stripe's own shape: card.last4, billing_details, default_payment_method
+    assert listed[0]["card"]["last4"] == "4242" and listed[0]["card"]["exp_year"] == 2031
+    assert listed[0]["billing_details"]["name"] == "V W" and listed[0]["default_payment_method"] is True
     assert g.ensure_customer("cus_1", "a@b.c") == "cus_1" and g.ensure_customer(None, "a@b.c") == "cus_new"
     assert g.create_setup_intent("cus_1") == "seti_x"
     g.detach_card("cus_1", "pm_1")

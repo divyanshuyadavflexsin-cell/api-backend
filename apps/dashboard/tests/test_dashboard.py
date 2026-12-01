@@ -40,7 +40,7 @@ def product(world, name, owner, country="india"):
 
 def test_an_admin_sees_the_totals_of_the_country_and_a_vendor_only_their_own(world):
     admin, buyer, other = person("admin", "a@e.com"), person("user", "b@e.com"), person("user", "o@e.com")
-    vera, wes = person("supplier", "v@e.com"), person("supplier", "w@e.com")
+    vera, wes = person("vendor", "v@e.com"), person("vendor", "w@e.com")
     mine, theirs = product(world, "Mine", vera), product(world, "Theirs", wes)
     pana = product(world, "Pana", wes, country="panama")
     order(world, buyer, [(mine, 2, "10"), (theirs, 1, "5")], code="A1")
@@ -62,7 +62,7 @@ def test_an_admin_sees_the_totals_of_the_country_and_a_vendor_only_their_own(wor
 
 
 def test_payments_are_added_up_per_month_and_a_cancelled_item_is_not_a_sale(world):
-    admin, buyer, vera = person("admin", "a@e.com"), person("user", "b@e.com"), person("supplier", "v@e.com")
+    admin, buyer, vera = person("admin", "a@e.com"), person("user", "b@e.com"), person("vendor", "v@e.com")
     mine = product(world, "Mine", vera)
     _, (a, b) = order(world, buyer, [(mine, 1, "10"), (mine, 1, "30")], code="C1")
     OrderItem.objects.filter(pk=b.pk).update(status="cancelled")
@@ -91,8 +91,8 @@ def test_payments_are_added_up_per_month_and_a_cancelled_item_is_not_a_sale(worl
 
 
 def test_the_sales_report_groups_by_year_month_and_week_and_keeps_cancellations_apart(world):
-    admin, buyer, vera = person("admin", "a@e.com"), person("user", "b@e.com"), person("supplier", "v@e.com")
-    wes = person("supplier", "w@e.com")
+    admin, buyer, vera = person("admin", "a@e.com"), person("user", "b@e.com"), person("vendor", "v@e.com")
+    wes = person("vendor", "w@e.com")
     mine, theirs = product(world, "Mine", vera), product(world, "Theirs", wes)
     _, (a, b, c) = order(world, buyer, [(mine, 1, "10"), (mine, 1, "30"), (theirs, 1, "5")], code="T1")
     OrderItem.objects.filter(pk=a.pk).update(created_at=timezone.make_aware(timezone.datetime(2025, 3, 5, 10)))
@@ -126,7 +126,7 @@ def test_the_sales_report_groups_by_year_month_and_week_and_keeps_cancellations_
 
 
 def test_bad_dates_are_refused_and_the_dashboard_needs_its_permission(world):
-    admin, nobody = person("admin", "a@e.com"), person("supplier", "n@e.com", actions=())
+    admin, nobody = person("admin", "a@e.com"), person("vendor", "n@e.com", actions=())
     client = api(admin)
     assert client.get(URL + "sales-cancellation-report?start_date=nope").json()["status"] is False
     assert (
@@ -138,15 +138,15 @@ def test_bad_dates_are_refused_and_the_dashboard_needs_its_permission(world):
 
 
 def test_only_an_admin_gets_the_vendor_filter_list(world):
-    admin, vera = person("admin", "a@e.com"), person("supplier", "v@e.com")
+    admin, vera = person("admin", "a@e.com"), person("vendor", "v@e.com")
     product(world, "Mine", vera)
     assert [v["id"] for v in api(admin).get(URL + "vendor/list-by-country").json()["records"]] == [vera.pk]
     assert api(vera).get(URL + "vendor/list-by-country").json()["records"] == []
 
 
 def test_the_vendor_filter_lists_every_vendor_of_the_country_even_one_without_a_store_yet(world):
-    admin, with_store = person("admin", "a@e.com"), person("supplier", "v@e.com")
-    no_store, abroad = person("supplier", "n@e.com"), person("supplier", "p@e.com", country=2)
+    admin, with_store = person("admin", "a@e.com"), person("vendor", "v@e.com")
+    no_store, abroad = person("vendor", "n@e.com"), person("vendor", "p@e.com", country=2)
     product(world, "Mine", with_store)
     ids = [v["id"] for v in api(admin).get(URL + "vendor/list-by-country").json()["records"]]
     assert set(ids) == {with_store.pk, no_store.pk} and abroad.pk not in ids

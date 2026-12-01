@@ -77,7 +77,7 @@ def names(response):
 
 def test_the_list_is_paged_searched_and_sorted_on_the_server():
     admin = make("admin", "admin@example.com")
-    boss = make("supplier", "boss@example.com")
+    boss = make("vendor", "boss@example.com")
     for n, c in (("Alpha", "Kochi"), ("Beta", "Agra"), ("Gamma", "Delhi")):
         shop(boss, n, city=c)
     shop(boss, "Hidden", country=2)
@@ -102,8 +102,8 @@ def test_the_list_is_paged_searched_and_sorted_on_the_server():
 
 def test_who_sees_which_stores():
     admin = make("admin", "admin@example.com")
-    boss = with_role("supplier", "boss@example.com", Store=["VIEW"])
-    other = with_role("supplier", "other@example.com", Store=["VIEW"])
+    boss = with_role("vendor", "boss@example.com", Store=["VIEW"])
+    other = with_role("vendor", "other@example.com", Store=["VIEW"])
     mine, theirs = shop(boss, "Mine"), shop(other, "Theirs")
     worker = with_role("staff", "w@example.com", Store=["VIEW"])
     StoreStaff.objects.create(store=theirs, user=worker)
@@ -114,14 +114,14 @@ def test_who_sees_which_stores():
     assert names(api(admin).get("/api/v1/store/list", {"supplier_id": boss.pk})) == ["Mine"]
     assert names(api(boss).get("/api/v1/store/list", {"supplier_id": other.pk})) == ["Mine"]
     assert api(make("user", "c@example.com")).get("/api/v1/store/list").status_code == 403
-    assert api(make("supplier", "norole@example.com")).get("/api/v1/store/list").status_code == 403
+    assert api(make("vendor", "norole@example.com")).get("/api/v1/store/list").status_code == 403
     assert APIClient().get("/api/v1/store/list").status_code == 401
     assert mine.pk
 
 
 def test_drafts_and_nameless_stores():
     admin = make("admin", "admin@example.com")
-    boss = make("supplier", "boss@example.com")
+    boss = make("vendor", "boss@example.com")
     shop(boss, "Live")
     shop(boss, "Draft one", status=False)
     blank = Store.objects.create(created_by=boss.pk, country_id=1)
@@ -134,7 +134,7 @@ def test_drafts_and_nameless_stores():
 
 def test_one_store_in_full():
     admin = make("admin", "admin@example.com")
-    boss = make("supplier", "boss@example.com")
+    boss = make("vendor", "boss@example.com")
     store = shop(boss, "Full")
     for day, st in (("Monday", "open"), ("Sunday", "close")):
         StoreTiming.objects.create(
@@ -186,8 +186,8 @@ def test_one_store_in_full():
 
 
 def test_one_store_is_only_shown_to_those_who_may_see_it():
-    boss = with_role("supplier", "boss@example.com", Store=["VIEW"])
-    other = with_role("supplier", "other@example.com", Store=["VIEW"])
+    boss = with_role("vendor", "boss@example.com", Store=["VIEW"])
+    other = with_role("vendor", "other@example.com", Store=["VIEW"])
     theirs = shop(other, "Theirs")
     answer = api(boss).get("/api/v1/store/list", {"store_id": theirs.pk}).json()
     assert answer == {"status": False, "message": "Store not found", "code": 200}
@@ -197,9 +197,9 @@ def test_one_store_is_only_shown_to_those_who_may_see_it():
 
 def test_delete_hides_a_store_only_for_those_who_may():
     admin = make("admin", "admin@example.com")
-    boss = with_role("supplier", "boss@example.com", Store=["VIEW", "DELETE"])
-    other = with_role("supplier", "other@example.com", Store=["VIEW", "DELETE"])
-    viewer = with_role("supplier", "viewer@example.com", Store=["VIEW"])
+    boss = with_role("vendor", "boss@example.com", Store=["VIEW", "DELETE"])
+    other = with_role("vendor", "other@example.com", Store=["VIEW", "DELETE"])
+    viewer = with_role("vendor", "viewer@example.com", Store=["VIEW"])
     mine, theirs, viewers = shop(boss, "Mine"), shop(other, "Theirs"), shop(viewer, "Viewers")
 
     refused = api(boss).delete(f"/api/v1/store/delete/{theirs.pk}").json()  # Laravel allowed this

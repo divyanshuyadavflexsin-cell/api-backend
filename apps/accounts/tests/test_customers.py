@@ -94,7 +94,7 @@ def test_the_customer_list_has_real_totals_the_default_address_and_nothing_secre
     gone = customer("gone@example.com", first="Gone")
     User.objects.filter(pk=gone.pk).update(is_deleted=True)
     customer("pan@example.com", first="Pan", country=2)
-    make("supplier", "v@example.com", first="Vendor")
+    make("vendor", "v@example.com", first="Vendor")
     make("staff", "s@example.com", first="Staffer")
     client = api(admin)
     page = client.get(
@@ -117,7 +117,7 @@ def test_the_customer_list_has_real_totals_the_default_address_and_nothing_secre
     assert NAMES(client.get(URL + "users", {"status": 0})) == ["Off"]
     assert NAMES(api(admin, country=2).get(URL + "users")) == ["Pan"]
     assert sorted(NAMES(client.get(URL + "users/user", {"per_page": 50}))) == ["Ann", "Ben", "Cat", "Off"]
-    assert client.get(URL + "users", {"user_type": "supplier"}).json() == {
+    assert client.get(URL + "users", {"user_type": "vendor"}).json() == {
         "status": False,
         "message": "Only customers are listed here.",
         "code": 200,
@@ -128,10 +128,10 @@ def test_the_customer_list_has_real_totals_the_default_address_and_nothing_secre
 def test_only_an_admin_or_sub_admin_with_the_permission_sees_customers():
     customer("c@example.com")
     sub = with_module("sub_admin", "sub@example.com")
-    vendor = with_module("supplier", "v@example.com")
+    vendor = with_module("vendor", "v@example.com")
     assert len(api(sub).get(URL + "users").json()["records"]) == 1
     assert api(vendor).get(URL + "users").json()["records"] == []  # a vendor never sees everyone's details
-    assert api(make("supplier", "nop@example.com")).get(URL + "users").status_code == 403
+    assert api(make("vendor", "nop@example.com")).get(URL + "users").status_code == 403
     assert api(make("user", "c2@example.com")).get(URL + "users").status_code == 403
     assert APIClient().get(URL + "users").status_code == 401
 
@@ -246,7 +246,7 @@ def test_nobody_changes_switches_off_or_deletes_an_admin_a_vendor_or_staff_throu
     admin, sub = make("admin", "admin@example.com"), with_module("sub_admin", "sub@example.com")
     others = [
         make("admin", "a2@example.com", first="Target"),
-        make("supplier", "v@example.com", first="Target"),
+        make("vendor", "v@example.com", first="Target"),
         make("staff", "s@example.com", first="Target"),
         sub,
     ]

@@ -73,8 +73,8 @@ def invoice(n, status="paid"):
 
 def test_a_vendor_sees_their_own_invoices_page_by_page_and_never_another_vendors():
     vera, wes = (
-        person("supplier", "v@e.com", stripe_customer_id="cus_v"),
-        person("supplier", "w@e.com", stripe_customer_id="cus_w"),
+        person("vendor", "v@e.com", stripe_customer_id="cus_v"),
+        person("vendor", "w@e.com", stripe_customer_id="cus_w"),
     )
     FakeGateway.invoices = {"cus_v": [invoice(n) for n in range(1, 6)], "cus_w": [invoice(99)]}
     body = api(vera).get(URL + "?per_page=2&page=3").json()
@@ -85,7 +85,7 @@ def test_a_vendor_sees_their_own_invoices_page_by_page_and_never_another_vendors
 
 
 def test_without_a_stripe_customer_the_saved_subscriptions_are_listed():
-    vera = person("supplier", "v@e.com")
+    vera = person("vendor", "v@e.com")
     now = timezone.now()
     Subscription.objects.create(
         user=vera,
@@ -114,8 +114,8 @@ def test_without_a_stripe_customer_the_saved_subscriptions_are_listed():
 
 
 def test_a_staff_member_sees_the_history_of_their_vendor_and_an_admin_can_name_a_vendor_of_the_country():
-    vera = person("supplier", "v@e.com", stripe_customer_id="cus_v")
-    pana = person("supplier", "p@e.com", country=2, stripe_customer_id="cus_p")
+    vera = person("vendor", "v@e.com", stripe_customer_id="cus_v")
+    pana = person("vendor", "p@e.com", country=2, stripe_customer_id="cus_p")
     staff = person("staff", "s@e.com")
     StaffMember.objects.create(user=staff, country_id=1, language_id=1, created_by=vera.pk)
     FakeGateway.invoices = {"cus_v": [invoice(1)], "cus_p": [invoice(2)]}
@@ -126,8 +126,8 @@ def test_a_staff_member_sees_the_history_of_their_vendor_and_an_admin_can_name_a
 
 
 def test_the_history_needs_the_subscriptions_permission_and_a_panel_user():
-    assert api(person("supplier", "v@e.com")).get(URL).status_code == 200
-    no_role = User.objects.create(email="n@e.com", user_type="supplier", status=1, country_id=1)
+    assert api(person("vendor", "v@e.com")).get(URL).status_code == 200
+    no_role = User.objects.create(email="n@e.com", user_type="vendor", status=1, country_id=1)
     assert api(no_role).get(URL).status_code == 403
     assert api(person("user", "c@e.com")).get(URL).status_code == 403
     assert APIClient().get(URL).status_code == 401

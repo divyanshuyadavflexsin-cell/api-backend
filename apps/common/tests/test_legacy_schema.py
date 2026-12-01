@@ -94,10 +94,10 @@ def test_user_model_is_the_legacy_users_table_and_hashes_passwords():
     user_model = get_user_model()
     assert user_model._meta.db_table == "users"
     assert user_model.USERNAME_FIELD == "email"
-    user = user_model.objects.create_user("a@example.com", "Abcdef1!", first_name="A", user_type="supplier")
+    user = user_model.objects.create_user("a@example.com", "Abcdef1!", first_name="A", user_type="vendor")
     assert user.check_password("Abcdef1!")
     assert user.password != "Abcdef1!"
-    assert user_model.objects.get(email="a@example.com").user_type == "supplier"
+    assert user_model.objects.get(email="a@example.com").user_type == "vendor"
 
 
 @pytest.mark.django_db

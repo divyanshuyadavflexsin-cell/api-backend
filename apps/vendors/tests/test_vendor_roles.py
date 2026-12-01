@@ -48,13 +48,13 @@ def owned_role(name="Viewer", owner="1", **modules):
 def test_the_list_has_one_row_per_vendor_with_latest_store_and_role():
     admin = make("admin", "admin@example.com")
     role = owned_role()
-    vendor = make("supplier", "v1@example.com", "Vera", role=role.pk)
+    vendor = make("vendor", "v1@example.com", "Vera", role=role.pk)
     UserBusinessDetail.objects.create(user=vendor, business_name="Old", store_name="Old store", mobile="1")
     UserBusinessDetail.objects.create(user=vendor, business_name="Vera Co", store_name="Vera shop", mobile="1")
-    make("supplier", "v2@example.com", "Bob")
-    make("supplier", "p@example.com", "Pan", country=2)  # other country
+    make("vendor", "v2@example.com", "Bob")
+    make("vendor", "p@example.com", "Pan", country=2)  # other country
     make("user", "c@example.com", "Cust")  # not a vendor
-    gone = make("supplier", "d@example.com", "Del")
+    gone = make("vendor", "d@example.com", "Del")
     User.objects.filter(pk=gone.pk).update(is_deleted=True)
 
     body = api(admin).get("/api/v1/admin/vendors", {"orderby": "first_name", "orderto": "asc"}).json()
@@ -74,7 +74,7 @@ def test_the_list_has_one_row_per_vendor_with_latest_store_and_role():
 def test_search_sort_and_paging():
     admin = make("admin", "admin@example.com")
     for i, name in enumerate(["Ann", "Ben", "Cat"]):
-        v = make("supplier", f"{name}@example.com", name)
+        v = make("vendor", f"{name}@example.com", name)
         UserBusinessDetail.objects.create(user=v, business_name=f"Biz {3 - i}", store_name=f"Shop {name}", mobile="1")
     client = api(admin)
     assert [
@@ -94,7 +94,7 @@ def test_search_sort_and_paging():
 
 def test_an_admin_gives_a_vendor_a_role():
     admin = make("admin", "admin@example.com")
-    vendor = make("supplier", "v@example.com")
+    vendor = make("vendor", "v@example.com")
     role = owned_role("Manager", **{"Product": ["VIEW"]})
     done = api(admin).post(
         "/api/v1/admin/vendor/updateRole", {"vendor_id": vendor.pk, "role_id": role.pk}, format="json"
@@ -116,7 +116,7 @@ def test_an_admin_gives_a_vendor_a_role():
     ("vendor", "role", "message"),
     [
         ("missing", "ok", "Vendor not found!"),
-        ("customer", "ok", "Provided user is not a vendor (supplier)."),
+        ("customer", "ok", "Provided user is not a vendor."),
         ("vendor", "missing", "Role not found!"),
         ("vendor", "builtin", "Role not found!"),  # Laravel accepted the built-in roles
         ("vendor", "abc", "The vendor id and the role id must be numbers."),
@@ -127,7 +127,7 @@ def test_refusals(vendor, role, message):
     people = {
         "missing": 99999,
         "customer": make("user", "c@example.com").pk,
-        "vendor": make("supplier", "v@example.com").pk,
+        "vendor": make("vendor", "v@example.com").pk,
     }
     roles = {
         "ok": owned_role().pk,
@@ -143,13 +143,13 @@ def test_refusals(vendor, role, message):
 
 
 def test_only_an_admin_with_the_right_may_assign_and_the_list_needs_a_role_permission():
-    vendor = make("supplier", "v@example.com")
+    vendor = make("vendor", "v@example.com")
     role = owned_role()
     reader_role = owned_role("Reader", **{"Role management": ["VIEW"]})
     editor_role = owned_role("Editor", **{"Role management": ["VIEW", "EDIT"]})
-    reader = make("supplier", "reader@example.com", role=reader_role.pk)
-    editor = make("supplier", "editor@example.com", role=editor_role.pk)
-    nobody = make("supplier", "nobody@example.com")
+    reader = make("vendor", "reader@example.com", role=reader_role.pk)
+    editor = make("vendor", "editor@example.com", role=editor_role.pk)
+    nobody = make("vendor", "nobody@example.com")
     body = {"vendor_id": vendor.pk, "role_id": role.pk}
 
     assert api(nobody).get("/api/v1/admin/vendors").status_code == 403

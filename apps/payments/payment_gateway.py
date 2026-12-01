@@ -20,6 +20,30 @@ class CardGateway(Protocol):
     def list_cards(self, customer_id: str) -> list[dict]: ...
     def detach_card(self, customer_id: str, payment_method_id: str) -> None: ...
     def list_invoices(self, customer_id: str) -> list[dict]: ...
+    def find_card(self, payment_method_id: str) -> dict | None: ...
+    def attach_card(self, customer_id: str, payment_method_id: str) -> None: ...
+    def update_card(self, payment_method_id: str, *, billing: dict, expiry: dict) -> dict: ...
+    def set_default_card(self, customer_id: str, payment_method_id: str) -> None: ...
+    def set_subscription_card(self, subscription_id: str, payment_method_id: str) -> None: ...
+    def charge_of(self, payment_intent_id: str) -> dict | None: ...
+    def start_payment(
+        self, *, customer_id: str, payment_method_id: str, cents: int, description: str, metadata: dict, key: str
+    ) -> dict: ...
+    def read_payment(self, payment_intent_id: str) -> dict: ...
+    def confirm_payment(self, payment_intent_id: str) -> dict: ...
+    def refund_payment(self, payment_intent_id: str) -> None: ...
+    def start_membership(
+        self,
+        *,
+        customer_id: str,
+        payment_method_id: str,
+        cents: int,
+        nickname: str,
+        interval: str,
+        count: int,
+        trial_end: int,
+        product_id: str,
+    ) -> str: ...
 
 
 class StripeGateway:
@@ -55,17 +79,7 @@ class StripeGateway:
         except stripe.StripeError as error:
             raise _refused(error) from None
         return [
-            {
-                "id": c.id,
-                "brand": c.card.brand,
-                "funding": c.card.funding,
-                "last4": c.card.last4,
-                "exp_month": c.card.exp_month,
-                "exp_year": c.card.exp_year,
-                "name": c.billing_details.name,
-                "default": c.id == default,
-            }
-            for c in cards.data
+            {**_card_view(c), "default": c.id == default, "default_payment_method": c.id == default} for c in cards.data
         ]
 
     def list_invoices(self, customer_id: str) -> list[dict]:
@@ -90,6 +104,229 @@ class StripeGateway:
             self.client.v1.payment_methods.detach(payment_method_id)
         except stripe.StripeError as error:
             raise _refused(error) from None
+
+    def find_card(self, payment_method_id: str) -> dict | None:
+        """{id, customer} of a card, or None when Stripe has no such card."""
+        try:
+            card = self.client.v1.payment_methods.retrieve(payment_method_id)
+        except stripe.InvalidRequestError as error:
+            if getattr(error, "code", "") == "resource_missing":
+                return None
+            raise _refused(error) from None
+        except stripe.StripeError as error:
+            raise _refused(error) from None
+        return {"id": card.id, "customer": card.customer}
+
+    def attach_card(self, customer_id: str, payment_method_id: str) -> None:
+        try:
+            self.client.v1.payment_methods.attach(payment_method_id, params={"customer": customer_id})
+        except stripe.StripeError as error:
+            raise _refused(error) from None
+
+    def update_card(self, payment_method_id: str, *, billing: dict, expiry: dict) -> dict:
+        """Changes the billing details and/or the expiry of a card; returns the card as Stripe now has it."""
+        params: dict = {}
+        if billing:
+            address = {
+                key: billing[key]
+                for key in ("city", "state", "country", "postal_code", "line1", "line2")
+                if billing.get(key)
+            }
+            details = {key: billing[key] for key in ("name", "phone", "email") if billing.get(key)}
+            if address:
+                details["address"] = address
+            params["billing_details"] = details
+        if expiry:
+            params["card"] = expiry
+        try:
+            updated = self.client.v1.payment_methods.update(payment_method_id, params=params)
+        except stripe.StripeError as error:
+            raise _refused(error) from None
+        return _card_view(updated)
+
+    def set_default_card(self, customer_id: str, payment_method_id: str) -> None:
+        try:
+            self.client.v1.customers.update(
+                customer_id, params={"invoice_settings": {"default_payment_method": payment_method_id}}
+            )
+        except stripe.StripeError as error:
+            raise _refused(error) from None
+
+    def charge_of(self, payment_intent_id: str) -> dict | None:
+        """The card charge behind a payment (the order page shows the card): a trimmed copy of Stripe's charge."""
+        try:
+            intent = self.client.v1.payment_intents.retrieve(payment_intent_id, params={"expand": ["latest_charge"]})
+        except stripe.StripeError as error:
+            raise _refused(error) from None
+        charge = getattr(intent, "latest_charge", None)
+        if charge is None or isinstance(charge, str):
+            return None
+        details = getattr(charge, "payment_method_details", None)
+        card = getattr(details, "card", None)
+        return {
+            "id": charge.id,
+            "amount": charge.amount,
+            "currency": charge.currency,
+            "status": charge.status,
+            "created": charge.created,
+            "paid": charge.paid,
+            "receipt_url": getattr(charge, "receipt_url", None),
+            "payment_method": getattr(charge, "payment_method", None),
+            "payment_method_details": {
+                "type": getattr(details, "type", None),
+                "card": {
+                    key: getattr(card, key, None)
+                    for key in ("brand", "last4", "exp_month", "exp_year", "funding", "country")
+                }
+                if card
+                else None,
+            },
+            "billing_details": {"name": getattr(getattr(charge, "billing_details", None), "name", None)},
+        }
+
+    # ---- paying an order (Phase 4) ----
+
+    def start_payment(
+        self, *, customer_id: str, payment_method_id: str, cents: int, description: str, metadata: dict, key: str
+    ) -> dict:
+        """Charges the card now (manual confirmation, so a bank check, "3D Secure", can be asked for)."""
+        try:
+            intent = self.client.v1.payment_intents.create(
+                params={
+                    "amount": cents,
+                    "currency": "usd",
+                    "customer": customer_id,
+                    "payment_method": payment_method_id,
+                    "description": description,
+                    "metadata": metadata,
+                    "confirmation_method": "manual",
+                    "confirm": True,
+                    "off_session": False,
+                },
+                options={"idempotency_key": key},
+            )
+        except stripe.CardError as error:
+            raise GatewayError(error.user_message or "Your card was declined.") from None
+        except stripe.StripeError as error:
+            raise _refused(error) from None
+        return _intent_view(intent)
+
+    def read_payment(self, payment_intent_id: str) -> dict:
+        try:
+            intent = self.client.v1.payment_intents.retrieve(payment_intent_id, params={"expand": ["latest_charge"]})
+        except stripe.StripeError as error:
+            raise _refused(error) from None
+        view = _intent_view(intent)
+        charge = getattr(intent, "latest_charge", None)
+        view["refunded"] = bool(
+            charge is not None
+            and not isinstance(charge, str)
+            and (charge.refunded or (charge.amount_refunded or 0) > 0)
+        )
+        return view
+
+    def confirm_payment(self, payment_intent_id: str) -> dict:
+        try:
+            return _intent_view(self.client.v1.payment_intents.confirm(payment_intent_id))
+        except stripe.CardError as error:
+            raise GatewayError(error.user_message or "Your card was declined.") from None
+        except stripe.StripeError as error:
+            raise _refused(error) from None
+
+    def refund_payment(self, payment_intent_id: str) -> None:
+        try:
+            self.client.v1.refunds.create(params={"payment_intent": payment_intent_id})
+        except stripe.StripeError as error:
+            raise _refused(error) from None
+
+    def start_membership(
+        self, *, customer_id: str, payment_method_id: str, cents: int, nickname: str, interval: str, count: int,
+        trial_end: int, product_id: str,
+    ) -> str:  # fmt: skip
+        """The renewals of a membership: a price and a subscription whose first charge is deferred to `trial_end`
+        (the first order was already paid by the payment above). Returns the subscription id."""
+        try:
+            price = self.client.v1.prices.create(
+                params={
+                    "unit_amount": cents,
+                    "currency": "usd",
+                    "recurring": {"interval": interval, "interval_count": count},
+                    "product": product_id,
+                    "nickname": nickname,
+                }
+            )
+            subscription = self.client.v1.subscriptions.create(
+                params={
+                    "customer": customer_id,
+                    "items": [{"price": price.id}],
+                    "default_payment_method": payment_method_id,
+                    "trial_end": trial_end,
+                    "proration_behavior": "none",
+                }
+            )
+        except stripe.StripeError as error:
+            raise _refused(error) from None
+        return subscription.id
+
+    def set_subscription_card(self, subscription_id: str, payment_method_id: str) -> None:
+        try:
+            self.client.v1.subscriptions.update(subscription_id, params={"default_payment_method": payment_method_id})
+        except stripe.StripeError as error:
+            raise _refused(error) from None
+
+
+def _intent_view(i) -> dict:
+    """What the order code needs of a payment: its id, state, amount, owner and, for a bank check, the secret."""
+    next_action = getattr(i, "next_action", None)
+    return {
+        "id": i.id,
+        "status": i.status,
+        "amount": i.amount,
+        "currency": i.currency,
+        "customer": getattr(i, "customer", None),
+        "metadata": dict(getattr(i, "metadata", None) or {}),
+        "client_secret": getattr(i, "client_secret", None),
+        "requires_action": i.status == "requires_action" and getattr(next_action, "type", None) == "use_stripe_sdk",
+    }
+
+
+def _card_view(c) -> dict:
+    """A card in both shapes the apps read: Stripe's own (`card.last4`, `billing_details`: the storefront) and the
+    flat one (`last4`, `name`: the admin panel)."""
+    billing = c.billing_details
+    address = getattr(billing, "address", None)
+    return {
+        "id": c.id,
+        "object": "payment_method",
+        "type": getattr(c, "type", "card"),
+        "created": getattr(c, "created", None),
+        "customer": getattr(c, "customer", None),
+        "billing_details": {
+            "name": billing.name,
+            "email": getattr(billing, "email", None),
+            "phone": getattr(billing, "phone", None),
+            "address": {
+                key: getattr(address, key, None)
+                for key in ("city", "country", "line1", "line2", "postal_code", "state")
+            }
+            if address
+            else None,
+        },
+        "card": {
+            "brand": c.card.brand,
+            "country": getattr(c.card, "country", None),
+            "funding": c.card.funding,
+            "last4": c.card.last4,
+            "exp_month": c.card.exp_month,
+            "exp_year": c.card.exp_year,
+        },
+        "brand": c.card.brand,
+        "funding": c.card.funding,
+        "last4": c.card.last4,
+        "exp_month": c.card.exp_month,
+        "exp_year": c.card.exp_year,
+        "name": billing.name,
+    }
 
 
 def _dig(obj, *path):

@@ -39,10 +39,10 @@ def test_it_refuses_a_second_password_that_differs_or_a_short_one(panama):
 
 
 def test_it_never_changes_an_existing_user(panama):
-    User.objects.create(email="old@example.com", user_type="supplier", status=1, country_id=2)
+    User.objects.create(email="old@example.com", user_type="vendor", status=1, country_id=2)
     with pytest.raises(CommandError, match="already exists"):
         run("a-long-password-1", "a-long-password-1", email="OLD@example.com", first_name="X")
-    assert User.objects.get(email="old@example.com").user_type == "supplier"
+    assert User.objects.get(email="old@example.com").user_type == "vendor"
 
 
 def test_it_asks_for_the_reference_data_when_the_country_is_missing(db):

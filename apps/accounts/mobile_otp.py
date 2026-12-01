@@ -67,7 +67,7 @@ def _wrong_key(row_id: int) -> str:
 
 def may_act_without_login(user: User) -> bool:
     """Vendor sign-up happens before the account exists in the app: only a never-activated account qualifies."""
-    if user.user_type != "supplier" or user.is_account_activate or user.is_deleted:
+    if user.user_type != "vendor" or user.is_account_activate or user.is_deleted:
         return False  # only a vendor applicant: customers, staff and sub-admin drafts are never aimed at by a guest
     return not UserBusinessDetail.objects.filter(user=user, mobile_verified=True).exists()
 

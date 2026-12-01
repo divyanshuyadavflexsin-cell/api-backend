@@ -50,7 +50,7 @@ def vendor(email, actions=("VIEW", "ADD", "EDIT", "DELETE")):
         for n, acts in OTHER_MODULES.items()
     ]
     role = Role.objects.create(name=f"r-{email}", guard_name="1", country_id=1, permission=json.dumps(perms))
-    return make("supplier", email, role=role.pk)
+    return make("vendor", email, role=role.pk)
 
 
 def product(owner, name="Tea", sku="SKU1"):

@@ -102,17 +102,17 @@ def test_a_name_in_another_language_is_the_fallback(world):
     assert names(api(make_user())) == ["Solo español"]
 
 
-def test_staff_and_suppliers_only_see_their_own_products(world):
+def test_staff_and_vendors_only_see_their_own_products(world):
     mine, theirs = Store.objects.create(created_by=1), Store.objects.create(created_by=1)
     make_product(world, "At my store", store=mine)
     make_product(world, "Elsewhere", store=theirs)
     staff = make_user("staff", "st@example.com")
     StoreStaff.objects.create(store=mine, user=staff)
-    supplier = make_user("supplier", "su@example.com")
-    make_product(world, "Made by supplier", created_by=supplier.pk)
-    own_store = Store.objects.create(created_by=supplier.pk)
-    make_product(world, "In supplier store", store=own_store)
-    for who in (staff, supplier):  # their roles must allow viewing
+    vendor_owner = make_user("vendor", "su@example.com")
+    make_product(world, "Made by vendor", created_by=vendor_owner.pk)
+    own_store = Store.objects.create(created_by=vendor_owner.pk)
+    make_product(world, "In vendor store", store=own_store)
+    for who in (staff, vendor_owner):  # their roles must allow viewing
         who.role = Role.objects.create(
             name=f"r{who.pk}",
             permission=json.dumps(
@@ -127,7 +127,7 @@ def test_staff_and_suppliers_only_see_their_own_products(world):
         ).pk
         who.save()
     assert names(api(staff)) == ["At my store"]
-    assert sorted(names(api(supplier))) == ["In supplier store", "Made by supplier"]
+    assert sorted(names(api(vendor_owner))) == ["In vendor store", "Made by vendor"]
     assert len(names(api(make_user()))) == 4
 
 

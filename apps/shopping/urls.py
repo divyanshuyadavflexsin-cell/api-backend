@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import cart_views, list_views
+from . import cart_views, checkout_views, list_views
 
 urlpatterns = [
     # cart
@@ -24,4 +24,7 @@ urlpatterns = [
     path("shopping/list/reorder", list_views.ReorderView.as_view()),
     path("remove_item_from_shopping_list/<int:product_id>", list_views.RemoveItemView.as_view()),
     path("remove_item_from_shopping_list/<int:product_id>/<int:list_id>", list_views.RemoveItemView.as_view()),
+    path("checkout", checkout_views.CheckoutView.as_view()),
+    path("payment_preview", checkout_views.PaymentPreviewView.as_view()),
+    path("apply_promo_code", checkout_views.ApplyPromoView.as_view()),
 ]

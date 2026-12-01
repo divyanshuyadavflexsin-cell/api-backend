@@ -260,7 +260,7 @@ def test_verify_email_answers_mail_exists_and_limits_codes(world, mailoutbox):
     again = post("verify_email", {"email": "sam@example.com"}).json()
     assert again["status"] is False and "wait a minute" in again["message"] and len(mailoutbox) == 1
 
-    User.objects.create_user("v@example.com", "x", user_type="supplier", status=0, vendor_application_status="1")
+    User.objects.create_user("v@example.com", "x", user_type="vendor", status=0, vendor_application_status="1")
     assert post("verify_email", {"email": "v@example.com"}).json()["mail_exists"] == 2
     cache.clear()
     bad = post("verify_email", {"email": "not-an-email"})
@@ -459,7 +459,7 @@ def test_nobody_can_confirm_or_start_a_phone_change_for_another_account(world):
 
 
 def test_a_guest_can_prove_a_phone_for_a_never_activated_account_once(world):
-    pending = shopper("pending@example.com", status=0, is_account_activate=False, user_type="supplier")
+    pending = shopper("pending@example.com", status=0, is_account_activate=False, user_type="vendor")
     started = post("send_otp", {"calling_code": "+507", "mobile": "61234567", "user_id": pending.pk}).json()
     assert started["status"] is True and started["message"] == "Your otp has been sent to your mobile number."
     code = re.search(r"\d{6}", CaptureGateway.sent[-1][1]).group()
@@ -530,9 +530,9 @@ def test_sms_is_capped_per_number_per_hour(world):
 
 def test_profile_edit_status_needs_a_real_token(world):
     vendor = User.objects.create_user(
-        "v@example.com", "x", user_type="supplier", status=1, prfl_edit_tkn="secret-token", prfl_edit_tkn_sts=True
+        "v@example.com", "x", user_type="vendor", status=1, prfl_edit_tkn="secret-token", prfl_edit_tkn_sts=True
     )
-    empty = User.objects.create_user("e@example.com", "x", user_type="supplier", status=1)
+    empty = User.objects.create_user("e@example.com", "x", user_type="vendor", status=1)
     refused = {
         "status": False,
         "message": "Authentication failed, please check and try again later!",
@@ -790,7 +790,7 @@ def test_the_sign_up_code_cannot_be_received_by_texting_it_to_the_attackers_phon
 
 
 def test_only_a_customer_account_is_activated_by_the_code(world, mailoutbox):
-    for kind in ("admin", "staff", "supplier", "sub_admin"):
+    for kind in ("admin", "staff", "vendor", "sub_admin"):
         cache.clear()
         mailoutbox.clear()
         user = User.objects.create_user(f"{kind}@example.com", "x", user_type=kind, status=0, is_account_activate=False)

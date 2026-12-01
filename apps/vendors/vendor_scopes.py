@@ -9,5 +9,5 @@ from apps.accounts.models import User
 
 
 def vendors_visible_to(user, country_id: int) -> QuerySet:
-    vendors = User.objects.filter(user_type="supplier", is_deleted=False, country_id=country_id)
+    vendors = User.objects.filter(user_type="vendor", is_deleted=False, country_id=country_id)
     return vendors if user.user_type in ("admin", "sub_admin") else vendors.none()

@@ -77,7 +77,7 @@ def test_nobody_gets_in_who_should_not(world):  # noqa: F811
     off = user_with(everything, user_type="staff", email="off@example.com")
     User.objects.filter(pk=off.pk).update(status=0)
     switched_off = off
-    revoked_user = user_with(everything, user_type="supplier", email="revoked@example.com")
+    revoked_user = user_with(everything, user_type="vendor", email="revoked@example.com")
     revoked = client_for(revoked_user)
     AccessToken.objects.filter(user=revoked_user).update(revoked_at="2020-01-01T00:00:00Z")
     anonymous = APIClient()

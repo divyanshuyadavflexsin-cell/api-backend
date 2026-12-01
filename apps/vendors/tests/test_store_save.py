@@ -74,7 +74,7 @@ def identity_for(user, increment_id="11111111"):
 
 
 def vendor(email="v@example.com", actions=("VIEW", "ADD", "EDIT", "DELETE")):
-    person = with_role("supplier", email, Store=list(actions))
+    person = with_role("vendor", email, Store=list(actions))
     identity_for(person)  # most tests make the India store "11111111"
     return person
 
@@ -419,7 +419,7 @@ def test_the_staff_picker_lists_only_active_staff_the_user_may_pick():
     rows = api(boss).get("/api/v1/staff/list", {"is_limit": 0, "status": 1}).json()["records"]
     assert [(r["first_name"], r["employee_position_name"]) for r in rows] == [("a", "Cashier")]
     assert len(api(make("admin", "admin@example.com")).get("/api/v1/staff/list", {"status": 1}).json()["records"]) == 2
-    assert api(with_role("supplier", "x@example.com", Product=["VIEW"])).get("/api/v1/staff/list").status_code == 403
+    assert api(with_role("vendor", "x@example.com", Product=["VIEW"])).get("/api/v1/staff/list").status_code == 403
 
 
 def test_old_hours_with_bad_rows_show_only_the_good_ones():
@@ -548,7 +548,7 @@ def test_a_real_docx_is_accepted():
 
 
 def test_india_needs_an_identity_paper_a_registration_id_and_a_full_phone_number():
-    boss = with_role("supplier", "ind@example.com", Store=["VIEW", "ADD", "EDIT", "DELETE"])  # no identity paper yet
+    boss = with_role("vendor", "ind@example.com", Store=["VIEW", "ADD", "EDIT", "DELETE"])  # no identity paper yet
     client = api(boss)
     create = lambda **over: client.post(URL + "create", india_body(**over), format="json").json()["message"]  # noqa: E731
     assert create() == "Please upload Store Document."

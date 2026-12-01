@@ -91,6 +91,14 @@ def test_country_by_id_by_name_and_unknown(imported):
     assert imported.tables["users"].unparsed["country_id: not a usable id, set to NULL"] == 1
 
 
+def test_a_legacy_supplier_is_imported_as_a_vendor(imported):
+    users = get_user_model().objects
+    assert (
+        list(users.order_by("pk").values_list("user_type", flat=True)) == ["vendor"] * 4
+    )  # the legacy rows said "supplier"
+    assert not users.filter(user_type="supplier").exists()
+
+
 def test_legacy_enums_became_booleans_and_codes(imported):
     user = get_user_model().objects.get(pk=1)
     assert user.on_trial is True

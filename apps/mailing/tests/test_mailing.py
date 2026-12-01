@@ -96,7 +96,7 @@ def test_each_action_needs_its_permission_and_placeholders_are_listed():
     assert api().get(URL + "mail-templates").status_code == 401
 
 
-def vendor(email, first="Vera", status=2, country=1, user_type="supplier", **extra):
+def vendor(email, first="Vera", status=2, country=1, user_type="vendor", **extra):
     return User.objects.create(
         email=email, user_type=user_type, status=status, first_name=first, last_name="Z", country_id=country, **extra
     )

@@ -129,3 +129,73 @@ def invalid(field: str, detail_en: str, detail_es: str, language: str = "en") ->
     if language == "es":
         return f"El campo {FIELD_ES.get(field, field)} {detail_es}"
     return f"The {field} {detail_en}"
+
+
+# ---- storefront Phase 4: payment methods, checkout, orders ----
+ES.update(
+    {
+        "Invalid payment method.": "Método de pago no válido.",
+        "Payment method not found.": "Método de pago no encontrado.",
+        "Payment method does not belong to this user.": "El método de pago no pertenece a este usuario.",
+        "Stripe customer not found for this user.": "No se encontró el cliente de Stripe de este usuario.",
+        "No updatable fields provided.": "No se indicó ningún dato para actualizar.",
+        "Subscription not found for this user.": "No se encontró la suscripción de este usuario.",
+        "Payment method updated successfully.": "El método de pago se actualizó con éxito.",
+        "Payment method removed successfully.": "El método de pago se eliminó con éxito.",
+        "Your default payment method updated successfully": "Tu método de pago predeterminado se actualizó con éxito",
+        "Created successfully!!": "¡Creado con éxito!",
+        "The payment method is invalid.": "El método de pago no es válido.",
+        "The payment method id field is required when payment method is not present.": "El campo id del método de pago es obligatorio cuando no se indica el método de pago.",
+        "The exp month must be between 1 and 12.": "El mes de vencimiento debe estar entre 1 y 12.",
+        "The exp year is invalid.": "El año de vencimiento no es válido.",
+        "The exp month and exp year must be sent together.": "El mes y el año de vencimiento deben enviarse juntos.",
+        "Payments are not set up yet.": "Los pagos aún no están configurados.",
+        "The payment service is not available. Please try again later.": "El servicio de pagos no está disponible. Inténtalo más tarde.",
+        "Your card was declined.": "Tu tarjeta fue rechazada.",
+        "Promo code has been applied successfully.": "El código promocional se aplicó con éxito.",
+        "Promo code has been expired.": "El código promocional ha caducado.",
+        "Your promo code is invalid.": "Tu código promocional no es válido.",
+        "You can not use this promo code.": "No puedes usar este código promocional.",
+        "Cart is empty, No cart item found.": "El carrito está vacío, no se encontró ningún artículo.",
+        "Invalid or expired payment method. Please add your card again.": "Método de pago no válido o caducado. Añade tu tarjeta de nuevo.",
+        "Please confirm the authentication!!": "¡Confirma la autenticación!",
+        "Invalid PaymentIntent status": "Estado de pago no válido",
+        "Payment has been completed successfully!!": "¡El pago se completó con éxito!",
+        "Your cart changed. Please review and pay again.": "Tu carrito cambió. Revísalo y paga de nuevo.",
+        "The order total is too low to pay by card.": "El total del pedido es demasiado bajo para pagar con tarjeta.",
+        "The address id field is required.": "El campo id de dirección es obligatorio.",
+        "The selected address id is invalid.": "El id de dirección seleccionado no es válido.",
+        "Something went wrong": "Algo salió mal",
+        "You are not authorized to Cancel": "No estás autorizado para cancelar",
+        "This order can no longer be cancelled.": "Este pedido ya no se puede cancelar.",
+        "The time to cancel this order has passed.": "Ya pasó el plazo para cancelar este pedido.",
+        "Order has been cancelled successfully.": "El pedido se canceló con éxito.",
+    }
+)
+FIELD_ES.update(
+    {
+        "payment method": "método de pago",
+        "code": "código",
+        "subtotal": "subtotal",
+        "address id": "id de dirección",
+    }
+)
+
+ES.update(
+    {
+        "Success!": "¡Éxito!",
+        "User has been created successfully.": "Usuario creado con éxito.",
+        "Legal Name already exists!": "¡El nombre legal ya existe!",
+        "Legal Name does not exists!": "¡El nombre legal no existe!",
+        "Document uploaded successfully.": "El documento se subió con éxito.",
+        "Document deleted successfully.": "El documento se eliminó con éxito.",
+        "Document not found.": "Documento no encontrado.",
+        "Your IFSC has been verified.": "Tu código IFSC fue verificado.",
+        "Your IFSC does not exist.": "Tu código IFSC no existe.",
+        "Form details has been saved successfully.": "Los datos del formulario se guardaron con éxito.",
+        "You have successfully registered as a seller on Pantheia.": "Te registraste con éxito como vendedor en Pantheia.",
+        "Your application has been submitted and cannot be changed right now.": "Tu solicitud ya fue enviada y no se puede modificar ahora.",
+        "Your account is not active. Please contact support.": "Tu cuenta no está activa. Contacta con el soporte.",
+        "Please upload your identity documents.": "Sube tus documentos de identidad.",
+    }
+)

@@ -55,7 +55,7 @@ def vendor(email="boss@example.com", actions=ALL, country=1):
     role = Role.objects.create(
         name=f"r-{email}", guard_name="1", country_id=country, permission=perms(**{"Staff Member": actions})
     )
-    return make("supplier", email, role=role.pk, country=country)
+    return make("vendor", email, role=role.pk, country=country)
 
 
 def hand_out_role(owner, name="Cashier", country=1):
@@ -385,7 +385,7 @@ def test_the_picker_for_the_store_form_still_works_with_the_staff_permission_or_
     boss = vendor("b@example.com", ("VIEW",))
     staff_of(boss, "a@example.com", first="Ann")
     store_only = make(
-        "supplier",
+        "vendor",
         "so@example.com",
         role=Role.objects.create(name="s", guard_name="1", country_id=1, permission=perms(Store=["ADD"])).pk,
     )

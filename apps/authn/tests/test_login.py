@@ -98,7 +98,7 @@ def test_deleted_and_inactive_accounts_are_refused_with_laravels_messages(client
     assert "inactive or deleted" in login(client, "gone@example.com").json()["message"]
     assert "isn't active" in login(client, "off@example.com").json()["message"]
     assert "isn't active" in login(client, "pending@example.com").json()["message"]
-    make_user(email="vendor@example.com", status=2, user_type="supplier")
+    make_user(email="vendor@example.com", status=2, user_type="vendor")
     assert login(client, "vendor@example.com").json()["status"] is True
 
 

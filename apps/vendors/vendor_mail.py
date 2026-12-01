@@ -1,5 +1,6 @@
-"""The mails a vendor gets about its application: approved, not approved (with the reviewer's comments), and a request
-for more information (with the link to correct the application)."""
+# ruff: noqa: E501
+"""The mails a vendor gets about its application: received, approved, not approved (with the reviewer's comments), and a
+request for more information (with the link to correct the application)."""
 
 from django.conf import settings
 
@@ -14,6 +15,8 @@ SECTIONS = {
 
 TEXT = {
     "en": {
+        "received_subject": "Vendor application received!",
+        "received_body": "Hello {name},\n\nWe received your vendor application. Our team will review it and write to you soon.",
         "approved_subject": "Congratulations, your account is approved!",
         "approved_body": "Hello {name},\n\nYour vendor application was approved. You can sign in at {url}/login.",
         "denied_subject": "We are sorry, but your account was not approved",
@@ -26,6 +29,8 @@ TEXT = {
         "comments": "\n\nOur comments:",
     },
     "es": {
+        "received_subject": "¡Solicitud de proveedor recibida!",
+        "received_body": "Hola {name},\n\nRecibimos tu solicitud de vendedor. Nuestro equipo la revisará y te escribirá pronto.",
         "approved_subject": "¡Felicidades, tu cuenta ha sido aprobada!",
         "approved_body": "Hola {name},\n\nTu solicitud de vendedor fue aprobada. Puedes iniciar sesión en {url}/login.",
         "denied_subject": "Lo sentimos, pero tu cuenta no fue aprobada",
@@ -205,7 +210,7 @@ def send_application_mail(
     grouped: dict[str, list[str]] | None = None,
     link: str = "",
 ) -> None:
-    """`kind` is "approved", "denied" or "more"."""
+    """`kind` is "received", "approved", "denied" or "more"."""
     text = TEXT.get(language, TEXT["en"])
     language = language if language in TEXT else "en"
     body = text[f"{kind}_body"].format(

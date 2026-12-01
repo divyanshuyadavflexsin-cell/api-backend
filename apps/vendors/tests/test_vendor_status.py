@@ -49,7 +49,7 @@ def module(user_type, email, actions=ALL):
 
 
 def vendor(email="v@example.com", first="Vera", status=1, country=1, role=None):
-    return make("supplier", email, first=first, status=status, country=country, role=role)
+    return make("vendor", email, first=first, status=status, country=country, role=role)
 
 
 def post(client, path, **body):
@@ -68,8 +68,8 @@ def test_only_an_admin_or_sub_admin_sees_the_vendors_and_the_list_filters_by_sta
     assert [v["first_name"] for v in api(admin).get(URL + "admin/vendors", {"status": 2}).json()["records"]] == ["V2"]
     assert len(api(sub).get(URL + "admin/vendors").json()["records"]) == 4
     # a vendor with the permission gets nothing: other vendors' details are not theirs
-    assert api(module("supplier", "boss@example.com")).get(URL + "admin/vendors").json()["records"] == []
-    assert api(make("supplier", "nope@example.com")).get(URL + "admin/vendors").status_code == 403
+    assert api(module("vendor", "boss@example.com")).get(URL + "admin/vendors").json()["records"] == []
+    assert api(make("vendor", "nope@example.com")).get(URL + "admin/vendors").status_code == 403
     assert APIClient().get(URL + "admin/vendors").status_code == 401
 
 
@@ -166,7 +166,7 @@ def test_nobody_changes_the_status_of_an_admin_a_customer_staff_or_a_vendor_of_a
         target.refresh_from_db()
         assert target.status == 1
     # a vendor with the permission is not an admin: it cannot decide on vendors
-    boss, v = module("supplier", "boss@example.com"), vendor()
+    boss, v = module("vendor", "boss@example.com"), vendor()
     assert post(api(boss), "admin/vendor/updateStatus", id=v.pk, status=2)["message"] == "Vendor not found!"
     assert (
         api(module("sub_admin", "ro@example.com", ("VIEW",)))
@@ -237,4 +237,4 @@ def test_comments_are_added_listed_and_their_status_changed_only_for_the_vendors
     )
     assert post(client, "admin/comments/update-status", id=foreign.pk, status="1")["message"] == "Comment not found."
     assert client.get(URL + "admin/comments", {"user_id": other_country.pk}).json()["message"] == "Vendor not found!"
-    assert api(make("supplier", "nope@example.com")).get(URL + "admin/comments", {"user_id": v.pk}).status_code == 403
+    assert api(make("vendor", "nope@example.com")).get(URL + "admin/comments", {"user_id": v.pk}).status_code == 403

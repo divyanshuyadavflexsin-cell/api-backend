@@ -95,7 +95,7 @@ def test_no_role_or_a_broken_role_grants_nothing(world, permission):
 
 
 def test_vendors_are_checked_like_staff(world):
-    vendor = user_with(role_json(Product=["VIEW"]), "supplier")
+    vendor = user_with(role_json(Product=["VIEW"]), "vendor")
     assert can(vendor, "Product", "VIEW") and not can(vendor, "Product", "ADD")
 
 

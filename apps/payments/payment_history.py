@@ -24,7 +24,7 @@ def vendor_of_staff(staff: User) -> User | None:
     owners += list(
         Store.objects.filter(pk__in=stores, is_deleted=False).order_by("-id").values_list("created_by", flat=True)
     )
-    return User.objects.filter(pk__in=owners, user_type="supplier", is_deleted=False).first() if owners else None
+    return User.objects.filter(pk__in=owners, user_type="vendor", is_deleted=False).first() if owners else None
 
 
 def whose_history(actor: User, country_id: int, asked_id) -> User:
