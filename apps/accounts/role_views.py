@@ -80,7 +80,7 @@ class RoleUpdateView(APIView):
         except services.RoleError as error:
             return fail(str(error))
         if role is None:
-            return fail("Role not found.")
+            return fail(services.refusal_for(request.user, role_id))
         return ok("Role has been updated successfully.")
 
 
@@ -93,5 +93,5 @@ class RoleDeleteView(APIView):
         except services.RoleError as error:
             return fail(str(error))
         if not deleted:
-            return fail("Role not found.")
+            return fail(services.refusal_for(request.user, role_id))
         return ok("Role has been deleted.")

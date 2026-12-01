@@ -10,8 +10,9 @@ from user_agents import parse as parse_user_agent
 from apps.accounts.models import User, UserAgentInfo, UserDevice
 from apps.common.api import fail, ok
 
-from .payload import login_payload
-from .policy import AUTHENTICATED, PUBLIC
+from .authentication import account_is_active
+from .payload import login_payload, role_permissions
+from .policy import AUTHENTICATED, PANEL_USER, PUBLIC
 from .tokens import issue_token
 
 BAD_LOGIN = "The username or password is incorrect. Please try again."
@@ -58,8 +59,7 @@ class LoginView(APIView):
             return fail("Account is inactive or deleted. Please contact support.")
         if not user.check_password(password):
             return fail(BAD_LOGIN)
-        allowed = (1, 2) if user.user_type == "supplier" else (1,)
-        if user.status not in allowed:
+        if not account_is_active(user):
             return fail("Account isn't active. Please contact support.")
 
         agent = parse_user_agent(request.headers.get("user-agent", ""))
@@ -95,3 +95,17 @@ class LogoutView(APIView):
         # Laravel set `login = 1` here, the value for "logged in". It is now 0.
         UserAgentInfo.objects.filter(user_email=request.user.email).update(login=False)
         return ok("Successfully logged out.")
+
+
+class MeView(APIView):
+    """GET me: who the server says the caller is, and what their role allows RIGHT NOW (read from the database).
+
+    The admin keeps a copy of the permissions in the browser to draw the menu, but a browser copy can be edited by
+    whoever owns the browser. The admin refreshes its copy from here, and its server checks a page request against this
+    answer, never against the browser's copy."""
+
+    policy = PANEL_USER
+
+    def get(self, request):
+        user = request.user
+        return ok(records={"user_type": user.user_type, "role": user.role, "permissions": role_permissions(user)})

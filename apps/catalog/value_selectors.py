@@ -5,6 +5,7 @@ from django.db.models.functions import Coalesce
 
 from apps.common.api import ListParams, laravel_datetime
 from apps.common.files import inline_or_stored_image_url
+from apps.common.search import words_match
 from apps.locations.models import Language
 
 from .models import (
@@ -49,7 +50,7 @@ def value_queryset(
     if attribute_id:
         qs = qs.filter(attribute_id=attribute_id)
     if keyword:
-        qs = qs.filter(Q(attribute_value_name__icontains=keyword) | Q(attribute_name__icontains=keyword))
+        qs = qs.filter(words_match(keyword, "attribute_value_name", "attribute_name"))
     return qs
 
 

@@ -4,6 +4,7 @@ from django.db.models import OuterRef, Q, QuerySet, Subquery
 
 from apps.common.api import ListParams, laravel_datetime
 from apps.common.files import inline_or_stored_image_url
+from apps.common.search import words_match
 
 from .models import (
     Attribute,
@@ -33,7 +34,7 @@ def attribute_queryset(
     *, country_id: int, language_id: int, keyword: str = "", attribute_id: int | None = None
 ) -> QuerySet:
     qs = Attribute.objects.filter(is_deleted=False).filter(attribute_in_country(country_id))
-    qs = qs.annotate(attribute_name=_name_of(language_id)).filter(attribute_name__icontains=keyword)
+    qs = qs.annotate(attribute_name=_name_of(language_id)).filter(words_match(keyword, "attribute_name"))
     return qs.filter(pk=attribute_id) if attribute_id else qs
 
 

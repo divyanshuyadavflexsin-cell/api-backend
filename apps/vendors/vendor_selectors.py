@@ -1,10 +1,11 @@
 """The vendor list (Laravel `UserController@getVendors`): one row per vendor with the latest business details and the
 name of the role the vendor holds. Used by Vendor Role Assign now and by the vendor list screen later."""
 
-from django.db.models import OuterRef, Q, QuerySet, Subquery
+from django.db.models import OuterRef, QuerySet, Subquery
 
 from apps.accounts.models import Role
 from apps.common.api import ListParams
+from apps.common.search import words_match
 
 from .models import UserBusinessDetail
 from .vendor_scopes import vendors_visible_to
@@ -40,13 +41,7 @@ def list_vendors(*, user, country_id: int, params: ListParams, status: str = "")
     if params.alphabet:
         qs = qs.filter(first_name__istartswith=params.alphabet)
     if params.keyword:
-        qs = qs.filter(
-            Q(first_name__icontains=params.keyword)
-            | Q(last_name__icontains=params.keyword)
-            | Q(email__icontains=params.keyword)
-            | Q(business_name__icontains=params.keyword)
-            | Q(store_name__icontains=params.keyword)
-        )
+        qs = qs.filter(words_match(params.keyword, "first_name", "last_name", "email", "business_name", "store_name"))
     total = qs.count()
     column = SORT_COLUMNS.get(params.order_by, "id")
     rows = qs.order_by(f"{'-' if params.descending else ''}{column}", "-id")[

@@ -17,6 +17,7 @@ from apps.catalog.product_selectors import english_first
 from apps.common.api import ListParams, laravel_datetime
 from apps.common.files import stored_file_url
 from apps.common.php_serialize import read_attribute_choices
+from apps.common.search import words_match
 from apps.locations.models import Address, Language
 from apps.payments.models import Payment
 from apps.vendors.models import StoreAddress
@@ -71,11 +72,7 @@ def list_order_items(
     if days:
         qs = qs.filter(created_at__gte=timezone.now() - timedelta(days=days))
     if params.keyword:
-        qs = qs.filter(
-            Q(order__custom_order_id__icontains=params.keyword)
-            | Q(product_name__icontains=params.keyword)
-            | Q(store_name__icontains=params.keyword)
-        )
+        qs = qs.filter(words_match(params.keyword, "order__custom_order_id", "product_name", "store_name"))
     total = qs.count()
     page = list(qs.order_by("-id")[params.offset : params.offset + params.per_page])
     return _records(page, language_id), total

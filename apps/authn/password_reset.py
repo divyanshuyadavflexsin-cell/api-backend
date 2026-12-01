@@ -17,10 +17,10 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.core.cache import cache
-from django.core.mail import send_mail
 from django.utils import timezone
 
 from apps.accounts.models import User, UserToken
+from apps.common import branded_mail as mail
 from apps.common.attempts import bump
 
 from .models import AccessToken
@@ -74,6 +74,125 @@ TEXT = {
 }
 
 
+# The words of the HTML mails (Laravel `Supplier/email/{en,es}/forgot-password` and `forgot-password-changed`).
+HTML = {
+    "en": {
+        "hello": "Hello {name},",
+        "asked": "We received a request to reset your account password.",
+        "use": (
+            "To authenticate your request, please use the following 6 digit {otp} to complete verification and proceed:"
+        ),
+        "otp": "One Time Passcode (OTP)",
+        "once": (
+            "Be advised that this passcode can only be used once and will expire after {minutes} minutes. "
+            "Please do not share this OTP with anyone."
+        ),
+        "ignore": (
+            "If you did not request or recognize this activity, you can ignore this email and your password will not "
+            "be changed, but you may want to review your recent account access for any unusual activity."
+        ),
+        "help": "We're here to help. Contact our {help} for more information.",
+        "changed": "Your password has been recently updated or changed.",
+        "not_you": (
+            "If you did not authorize or recognize this activity, please {reset} and contact our {help} immediately in "
+            "case your account may have been compromised."
+        ),
+        "reset": "reset your password",
+        "welcome": "Welcome to Pantheia!",
+        "start": (
+            "To authenticate your request, please use the following 6 digit {otp} to complete verification and get "
+            "started:"
+        ),
+        "unknown": (
+            "If you do not recognize this request, please {reset} and contact our {help} immediately for more "
+            "information."
+        ),
+    },
+    "es": {
+        "hello": "Hola {name},",
+        "asked": "Hemos recibido una solicitud para restablecer la contraseña de tu cuenta.",
+        "use": (
+            "Para autenticar tu solicitud, utiliza el siguiente código de {otp} de 6 dígitos para completar la "
+            "verificación y continuar:"
+        ),
+        "otp": "Un Solo Uso (OTP)",
+        "once": (
+            "Ten en cuenta que este código solo puede usarse una vez y expirará después de {minutes} minutos. Por "
+            "favor, no compartas este OTP con nadie."
+        ),
+        "ignore": (
+            "Si no solicitaste o no reconoces esta actividad, puedes ignorar este correo y tu contraseña no será "
+            "cambiada, pero quizá quieras revisar los accesos recientes a tu cuenta por cualquier actividad inusual."
+        ),
+        "help": "Estamos aquí para ayudarte. Contacta con nuestro {help} para obtener más información.",
+        "changed": "Tu contraseña ha sido actualizada o cambiada recientemente.",
+        "not_you": (
+            "Si no autorizaste o reconoces esta actividad, por favor {reset} y contacta de inmediato con nuestro "
+            "{help} en caso de que tu cuenta haya sido comprometida."
+        ),
+        "reset": "restablece tu contraseña",
+        "welcome": "¡Bienvenido a Pantheia!",
+        "start": (
+            "Para autenticar tu solicitud, utiliza el siguiente código de {otp} de 6 dígitos para completar la "
+            "verificación y comenzar:"
+        ),
+        "unknown": (
+            "Si no reconoces esta solicitud, por favor {reset} y contacta de inmediato con nuestro {help} para más "
+            "información."
+        ),
+    },
+}
+
+
+def _code_html(user: User, code: str, language: str, kind: str = "code") -> str:
+    """The mail with a code: `code` is a password reset, `signup` a new account and `verify` a check that it is you."""
+    language = language if language in HTML else "en"
+    w = HTML[language]
+    help_center = w["help"].format(help=mail.help_center(language))
+    reset = mail.link(f"{settings.ADMIN_URL.rstrip('/')}/forgot-password", w["reset"])
+    otp = mail.bold(w["otp"])
+    once = mail.paragraph(w["once"].format(minutes=CODE_MINUTES))
+    hello = mail.greeting(w["hello"].format(name=_name(user)))
+    if kind == "signup":
+        return (
+            hello
+            + mail.paragraph(w["welcome"])
+            + mail.paragraph(w["start"].format(otp=otp))
+            + mail.highlight(code)
+            + once
+            + mail.paragraph(w["unknown"].format(reset=reset, help=mail.help_center(language)))
+        )
+    if kind == "verify":
+        return (
+            hello
+            + mail.paragraph(w["use"].format(otp=otp))
+            + mail.highlight(code)
+            + once
+            + mail.paragraph(w["ignore"])
+            + mail.paragraph(help_center)
+        )
+    return (
+        hello
+        + mail.paragraph(w["asked"])
+        + mail.paragraph(w["use"].format(otp=otp))
+        + mail.highlight(code)
+        + once
+        + mail.paragraph(w["ignore"])
+        + mail.paragraph(help_center)
+    )
+
+
+def _changed_html(user: User, language: str) -> str:
+    language = language if language in HTML else "en"
+    w = HTML[language]
+    reset = mail.link(f"{settings.ADMIN_URL.rstrip('/')}/forgot-password", w["reset"])
+    return (
+        mail.greeting(w["hello"].format(name=_name(user)))
+        + mail.paragraph(w["changed"])
+        + mail.paragraph(w["not_you"].format(reset=reset, help=mail.help_center(language)))
+    )
+
+
 class ResetError(ValueError):
     """A refusal with a message that is safe to show."""
 
@@ -122,11 +241,12 @@ def request_code(email: str, language: str = "en", purpose: str = "reset") -> st
     cache.delete(_attempts_key(user.pk))
     text = _text(language)
     kind = PURPOSES.get(purpose, "code")
-    send_mail(
-        text[f"{kind}_subject"],
-        text[f"{kind}_body"].format(name=_name(user), code=code, minutes=CODE_MINUTES),
-        settings.DEFAULT_FROM_EMAIL,
-        [user.email],
+    mail.send(
+        subject=text[f"{kind}_subject"],
+        to=user.email,
+        language=language,
+        text=text[f"{kind}_body"].format(name=_name(user), code=code, minutes=CODE_MINUTES),
+        body_html=_code_html(user, code, language, kind),
     )
     return code
 
@@ -202,11 +322,12 @@ def change_password(user: User, current: str, new_password: str, keep_token=None
 def _notify_changed(user: User, language: str) -> None:
     text = _text(language)
     try:
-        send_mail(
-            text["done_subject"],
-            text["done_body"].format(name=_name(user)),
-            settings.DEFAULT_FROM_EMAIL,
-            [user.email],
+        mail.send(
+            subject=text["done_subject"],
+            to=user.email,
+            language=language,
+            text=text["done_body"].format(name=_name(user)),
+            body_html=_changed_html(user, language),
         )
     except Exception:  # the password is already changed; a mail failure must not undo that
         import logging

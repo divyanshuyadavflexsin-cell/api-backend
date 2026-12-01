@@ -83,15 +83,16 @@ class ListParams:
                 return default
 
         per_page = number("per_page", 10)
+        keyword = " ".join(q.get("keyword", "").split())  # a pasted tab or a doubled space must not hide every row
         letter = q.get("alphabetic_search", "")
         letter = "" if letter == "All" else letter
         if q.get("is_limit") == "0":  # "give me everything" (dropdowns): one big page
-            return cls(1, 1000, q.get("keyword", ""), q.get("orderby") or default_order, default_desc, letter)
+            return cls(1, 1000, keyword, q.get("orderby") or default_order, default_desc, letter)
         order_to = (q.get("orderto") or "").lower()
         return cls(
             page=number("page", 1),
             per_page=per_page,
-            keyword=q.get("keyword", ""),
+            keyword=keyword,
             order_by=q.get("orderby") or default_order,
             descending=default_desc if order_to not in ("asc", "desc") else order_to == "desc",
             alphabet=letter,

@@ -1,109 +1,146 @@
-"""Recurring ("membership") offers shown on a product page: `POST recurring-promos/by-products`."""
-
 import json
-from datetime import date, timedelta
 
 from django.db.models import Q
-from django.utils import timezone
 
-from apps.common.storefront import ascii_int
+from apps.accounts.models import User
+from apps.accounts.role_selectors import owner_ids_named, person_names
+from apps.catalog.models import Product, ProductDescription
+from apps.common.api import ListParams, laravel_datetime
+from apps.common.search import each_word
+from apps.vendors.models import StoreAddress, UserBusinessDetail
 
 from .models import Recurrence, RecurringPromo
+from .recurring import ids_in
+from .recurring_scopes import recurring_promos_visible_to
 
-DATES_SHOWN = 12
-DEFAULT_INTERVAL_DAYS = 7
-_SKIP_KEYS = {"store_id", "store_name", "product_name", "product_sku", "id"}
+SORTABLE = {"id", "name", "start_date", "value", "type", "status", "created_at"}
 
 
-def product_ids_in(raw: str | None) -> set[int]:
-    """Every product id mentioned in a promo's `product_json` (a list of ids, or a list of objects with product_id)."""
+def _stored(promo: RecurringPromo) -> dict[str, list[int]]:
+    """{"store id": [product ids]}, as saved. Laravel saved most rows twice-encoded (a JSON text inside JSON), so a
+    text that decodes to a text is decoded once more. New rows are saved plainly; Laravel reads both."""
     try:
-        node = json.loads(raw) if raw else None
-    except (ValueError, RecursionError):
-        return set()
-    found: set[int] = set()
-
-    def walk(item, depth=0):
-        if depth > 12:
-            return
-        if isinstance(item, dict):
-            number = item.get("product_id")
-            if ascii_int(number) is not None:
-                found.add(ascii_int(number))
-            for key, child in item.items():
-                if key not in _SKIP_KEYS:
-                    walk(child, depth + 1)
-        elif isinstance(item, list):
-            for child in item:
-                walk(child, depth + 1)
-        elif isinstance(item, bool):
-            return
-        elif isinstance(item, int | str) and ascii_int(item) is not None:
-            found.add(ascii_int(item))
-
-    walk(node)
-    return found
+        data = json.loads(promo.product_json or "{}")
+        if isinstance(data, str):
+            data = json.loads(data)
+    except ValueError:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {str(k): [int(i) for i in v if str(i).isdigit()] for k, v in data.items() if isinstance(v, list)}
 
 
-def _recurrences(promo: RecurringPromo) -> list[dict]:
-    ids = [n for n in (ascii_int(i) for i in str(promo.recurrence or "").split(",")) if n is not None]
-    rows = Recurrence.objects.filter(pk__in=ids).order_by("id")
-    return [{"id": r.pk, "title": r.title, "days": r.days} for r in rows]
+def product_ids_of(promo: RecurringPromo) -> list[int]:
+    return [i for ids in _stored(promo).values() for i in ids]
 
 
-def _dates(promo: RecurringPromo, recurrences: list[dict]) -> list[str]:
-    """The next 12 delivery dates: from the start date, every `days` (the shortest recurrence), none in the past."""
-    if not promo.start_date:
-        return []
-    days = min((r["days"] for r in recurrences if r["days"]), default=DEFAULT_INTERVAL_DAYS)
-    current, today = promo.start_date, timezone.now().date()
-    days = max(1, int(days))
-    if current < today:  # jump straight to the first date that is not past
-        current += timedelta(days=((today - current).days + days - 1) // days * days)
-    try:
-        return [(current + timedelta(days=days * i)).isoformat() for i in range(DATES_SHOWN)]
-    except OverflowError:  # a start date or interval so far away that the calendar ends
-        return []
+class _Lookups:
+    """Everything the rows of one page need, read in a few queries instead of a few per row."""
 
-
-def offers_for(product_ids: list[int], vendor_ids: list[int]) -> list[dict]:
-    """Active promos that list at least one of the products, merged when they make the same offer."""
-    wanted = Q(user_id__in=vendor_ids) if vendor_ids else Q(pk__in=[])
-    for pid in product_ids:
-        wanted |= Q(product_json__contains=str(pid))
-    promos = RecurringPromo.objects.filter(status="active").filter(wanted).order_by("-created_at", "-id")
-
-    offers: dict[str, dict] = {}
-    for promo in promos:
-        listed = product_ids_in(promo.product_json)  # read once per promo, not once per requested product
-        matched = [pid for pid in product_ids if pid in listed]
-        if not matched:
-            continue
-        start: date | None = promo.start_date
-        key = "|".join(
-            [
-                str(promo.firstvalue),
-                promo.firsttype,
-                str(promo.value),
-                promo.type,
-                promo.recurrence,
-                start.isoformat() if start else "",
-            ]
+    def __init__(self, promos: list[RecurringPromo], language_id: int):
+        self.recurrences = {r.pk: {"id": r.pk, "title": r.title, "days": r.days} for r in Recurrence.objects.all()}
+        product_ids = {i for p in promos for i in product_ids_of(p)}
+        names = dict(
+            ProductDescription.objects.filter(product_id__in=product_ids, language_id=language_id).values_list(
+                "product_id", "product_name"
+            )
         )
-        if key in offers:
-            offers[key]["product_ids"] = list(dict.fromkeys([*offers[key]["product_ids"], *matched]))
-            continue
-        recurrences = _recurrences(promo)
-        offers[key] = {
-            "id": promo.pk,
-            "name": promo.name,
-            "product_ids": matched,
-            "start_date": start.isoformat() if start else None,
-            "offer": {
-                "first_order": {"value": promo.firstvalue, "type": promo.firsttype},
-                "recurring": {"value": promo.value, "type": promo.type},
-            },
-            "recurrence": recurrences,
-            "dates": _dates(promo, recurrences),
+        self.products = {
+            pk: (names.get(pk), sku)
+            for pk, sku in Product.objects.filter(pk__in=product_ids).values_list("pk", "product_sku")
         }
-    return list(offers.values())
+        store_ids = {int(s) for p in promos for s in _stored(p)}
+        self.stores = dict(
+            StoreAddress.objects.filter(store_id__in=store_ids, language_id=language_id).values_list(
+                "store_id", "store_name"
+            )
+        )
+        owner_ids = [p.user_id for p in promos if p.user_id]
+        self.owners = {u.pk: u for u in User.objects.filter(pk__in=owner_ids)}
+        self.names = person_names(owner_ids)
+        self.business = {
+            b.user_id: b for b in UserBusinessDetail.objects.filter(user_id__in=owner_ids, is_deleted=False)
+        }
+
+
+def _record(promo: RecurringPromo, look: _Lookups) -> dict:
+    ids = [i for i in ids_in(promo.recurrence) if i in look.recurrences]  # one that was deleted is not shown
+    owner = look.owners.get(promo.user_id)
+    business = look.business.get(promo.user_id)
+    return {
+        "id": promo.pk,
+        "name": promo.name,
+        "start_date": promo.start_date.isoformat() if promo.start_date else None,
+        "value": str(promo.value),
+        "type": promo.type,
+        "firstvalue": str(promo.firstvalue),
+        "firsttype": promo.firsttype,
+        "recurrence": ",".join(str(i) for i in ids),
+        "recurrence_ids": ids,
+        "recurrence_details": [look.recurrences[i] for i in ids if i in look.recurrences],
+        "status": promo.status,
+        "product_ids": product_ids_of(promo),
+        "product_json": [
+            {
+                "store_id": int(store_id),
+                "store_name": look.stores.get(int(store_id)),
+                "products": [
+                    {
+                        "product_id": i,
+                        "product_name": look.products.get(i, (None, None))[0],
+                        "product_sku": look.products.get(i, (None, None))[1],
+                    }
+                    for i in product_ids
+                ],
+            }
+            for store_id, product_ids in _stored(promo).items()
+        ],
+        "vendor": {
+            "vendor_id": promo.user_id,
+            "vendor_name": look.names.get(str(promo.user_id), ""),
+            "user_type": ("vendor" if owner.user_type == "supplier" else owner.user_type) if owner else None,
+            "email": owner.email if owner else None,
+            "business_name": business.business_name if business else None,
+            "store_name": business.store_name if business else None,
+        },
+        "created_at": laravel_datetime(promo.created_at),
+    }
+
+
+def records(promos: list[RecurringPromo], language_id: int) -> list[dict]:
+    look = _Lookups(promos, language_id)
+    return [_record(p, look) for p in promos]
+
+
+def list_recurring_promos(*, user, params: ListParams, language_id: int) -> tuple[list[dict], int]:
+    qs = recurring_promos_visible_to(user).filter(
+        user__is_deleted=False, user__user_type__in=["admin", "sub_admin", "supplier"]
+    )
+    if params.keyword:
+
+        def one(word: str) -> Q:
+            owners = [int(i) for i in owner_ids_named(word)]
+            by_business = UserBusinessDetail.objects.filter(
+                Q(business_name__icontains=word) | Q(store_name__icontains=word)
+            ).values("user_id")
+            return (
+                Q(name__icontains=word)
+                | Q(user_id__in=owners)
+                | Q(user__email__icontains=word)
+                | Q(user_id__in=by_business)
+            )
+
+        qs = qs.filter(each_word(params.keyword, one))
+    total = qs.count()
+    column = params.order_by if params.order_by in SORTABLE else "id"
+    page = list(
+        qs.order_by(f"{'-' if params.descending else ''}{column}", "-id")[
+            params.offset : params.offset + params.per_page
+        ]
+    )
+    return records(page, language_id), total
+
+
+def get_recurring_promo(*, user, promo_id: int, language_id: int) -> dict | None:
+    promo = recurring_promos_visible_to(user).filter(pk=promo_id).first()
+    return records([promo], language_id)[0] if promo else None

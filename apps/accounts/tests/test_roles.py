@@ -224,3 +224,63 @@ def test_permissions_are_enforced(db):
     assert client.delete("/api/v1/role/delete/1").status_code == 403
     assert client.get("/api/v1/permission").status_code == 403
     assert api(user("user", "c@example.com")).get("/api/v1/roles").status_code == 403
+
+
+def test_a_staff_member_with_role_access_is_told_why_they_cannot_change_the_admins_role(db):
+    """The admin made the role `test123` and gave a staff member Role management. The staff member sees the admin's
+    roles (to give them to people) but may change only the ones they made, and is told so (not "not found")."""
+    admin = user()
+    admins_role = Role.objects.create(
+        name="test123", guard_name=str(admin.pk), country_id=1, permission=json.dumps(perm(ADMIN_MODULES))
+    )
+    staff = user("staff", "dy@example.com", first="DY")
+    staff.role = Role.objects.create(
+        name="dy role",
+        guard_name=str(admin.pk),
+        country_id=1,
+        permission=json.dumps(perm(**{"Role management": ["ADD", "EDIT", "VIEW", "DELETE"], "Product": ["VIEW"]})),
+    ).pk
+    staff.save()
+    StaffMember.objects.create(user=staff, language_id=1, created_by=admin.pk)
+    client = api(staff)
+
+    own = client.post("/api/v1/role/create", {"name": "mine", "permission": perm(Product=["VIEW"])}, format="json")
+    assert own.json()["status"] is True
+
+    rows = {r["name"]: r for r in client.get("/api/v1/roles").json()["Roles"]}
+    assert rows["test123"]["editable"] is False and rows["mine"]["editable"] is True  # the page hides the buttons
+
+    body = {"name": "x", "permission": perm(Product=["VIEW"])}
+    said = client.post(f"/api/v1/role/update/{admins_role.pk}", body, format="json").json()["message"]
+    assert said.startswith("You can only change roles you created")
+    assert client.delete(f"/api/v1/role/delete/{admins_role.pk}").json()["message"].startswith("You can only change")
+    admins_role.refresh_from_db()
+    assert admins_role.name == "test123"
+    # an id the staff member cannot even see stays "not found", it must not reveal which roles exist
+    hidden = Role.objects.create(name="hidden", guard_name="99999", country_id=1, permission="[]")
+    assert client.delete(f"/api/v1/role/delete/{hidden.pk}").json()["message"] == "Role not found."
+    # the admin sees every role as editable
+    assert all(r["editable"] for r in api(admin).get("/api/v1/roles").json()["Roles"])
+
+
+def test_created_by_shows_the_name_of_a_staff_member_who_made_the_role(db):
+    """A staff member's name is on their staff record, not on the user row, so "Created by" must look there."""
+    admin = user(first="Ann")
+    staff = user("staff", "dy@example.com", first="")
+    User.objects.filter(pk=staff.pk).update(first_name=None, last_name=None)
+    StaffMember.objects.create(user=staff, language_id=1, created_by=admin.pk, first_name="Dee", last_name="Why")
+    role = Role.objects.create(
+        name="dy role",
+        guard_name=str(admin.pk),
+        country_id=1,
+        permission=json.dumps(perm(**{"Role management": ["ADD", "VIEW"], "Product": ["VIEW"]})),
+    )
+    User.objects.filter(pk=staff.pk).update(role=role.pk)
+    client = api(staff)
+    client.post("/api/v1/role/create", {"name": "mine", "permission": perm(Product=["VIEW"])}, format="json")
+
+    rows = {r["name"]: r for r in client.get("/api/v1/roles").json()["Roles"]}
+    assert rows["mine"]["guard_name"] == "Dee Why"  # was empty
+    assert rows["dy role"]["guard_name"] == "Ann X"  # the admin's own name, from the user row
+    found = [r["name"] for r in client.get("/api/v1/roles?keyword=Dee").json()["Roles"]]
+    assert found == ["mine"]  # searching by the creator's name finds it too

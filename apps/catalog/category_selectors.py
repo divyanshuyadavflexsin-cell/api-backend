@@ -9,6 +9,7 @@ from django.db.models import OuterRef, QuerySet, Subquery
 from apps.common.api import ListParams, laravel_datetime
 from apps.common.files import stored_file_url
 from apps.common.php_serialize import read_string_list
+from apps.common.search import words_match
 
 from .models import Category, CategoryAttribute, CategoryDescription
 
@@ -77,7 +78,7 @@ def list_categories(
     if params.alphabet:
         qs = qs.filter(category_name__istartswith=params.alphabet)
     if params.keyword:
-        qs = qs.filter(category_name__icontains=params.keyword)
+        qs = qs.filter(words_match(params.keyword, "category_name"))
 
     total = qs.count()  # Laravel counted only the current page when a keyword was typed
     column = params.order_by if params.order_by in SORTABLE else "id"

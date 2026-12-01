@@ -1,10 +1,9 @@
 """Reading customers for the admin (Laravel `UserController@GetUsers`: one query per customer for the address, a total
 that ignored the letter filter, and a catch that answered with the exception text)."""
 
-from django.db.models import Q
-
 from apps.common.api import ListParams, laravel_datetime
 from apps.common.files import profile_image_url
+from apps.common.search import words_match
 from apps.locations.models import Address
 
 from .customer_scopes import customers_visible_to
@@ -34,12 +33,7 @@ def list_customers(
     if params.alphabet:
         qs = qs.filter(first_name__istartswith=params.alphabet)
     if params.keyword:
-        qs = qs.filter(
-            Q(first_name__icontains=params.keyword)
-            | Q(last_name__icontains=params.keyword)
-            | Q(email__icontains=params.keyword)
-            | Q(mobile__icontains=params.keyword)
-        )
+        qs = qs.filter(words_match(params.keyword, "first_name", "last_name", "email", "mobile"))
     total = qs.count()
     column = SORT_COLUMNS.get(params.order_by, "id")
     page = list(

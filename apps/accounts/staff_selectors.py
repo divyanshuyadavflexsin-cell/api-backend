@@ -1,14 +1,14 @@
 """Reading staff members for the admin (Laravel `StaffController@Get`: two copies of a 100 line query, a total that was
 only the size of the page, and a filter that hid every switched off member so they could never be switched back on)."""
 
-from django.db.models import Q
-
 from apps.common.api import ListParams, laravel_datetime
 from apps.common.files import profile_image_url
+from apps.common.search import words_match
 from apps.vendors.models import StoreAddress, StoreStaff
 
 from .models import Role, StaffMember, User
 from .people import role_id_of
+from .role_selectors import person_names
 from .staff_scopes import staff_users_visible_to
 
 SORT_COLUMNS = {
@@ -38,10 +38,7 @@ def list_staff(
         members = members.filter(first_name__istartswith=params.alphabet)
     if params.keyword:
         members = members.filter(
-            Q(first_name__icontains=params.keyword)
-            | Q(last_name__icontains=params.keyword)
-            | Q(mobile__icontains=params.keyword)
-            | Q(user__email__icontains=params.keyword)
+            words_match(params.keyword, "first_name", "last_name", "mobile", "user__email", "employee_position_name")
         )
     total = members.count()
     column = SORT_COLUMNS.get(params.order_by, "user_id")
@@ -65,6 +62,7 @@ def _records(page: list[StaffMember], language_id: int) -> list[dict]:
         stores.setdefault(link.user_id, []).append((link.store_id, names.get(link.store_id) or ""))
     roles = dict(Role.objects.filter(pk__in={p for m in page if (p := role_id_of(m))}).values_list("pk", "name"))
     creators = {u.pk: u for u in User.objects.filter(pk__in={m.created_by for m in page if m.created_by})}
+    names = person_names([m.created_by for m in page if m.created_by])
     out = []
     for m in page:
         position = role_id_of(m)
@@ -90,7 +88,7 @@ def _records(page: list[StaffMember], language_id: int) -> list[dict]:
                 "status": 1 if m.status else 0,
                 "store_id": [sid for sid, _ in stores.get(m.user_id, [])],
                 "store_name": [name for _, name in stores.get(m.user_id, []) if name],
-                "created_by": f"{boss.first_name or ''} {boss.last_name or ''}".strip() if boss else "",
+                "created_by": names.get(str(m.created_by), "") if boss else "",
                 "created_by_email": boss.email if boss else None,
                 "created_at": laravel_datetime(m.created_at),
             }

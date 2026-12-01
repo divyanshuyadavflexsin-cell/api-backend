@@ -392,3 +392,25 @@ def test_the_picker_for_the_store_form_still_works_with_the_staff_permission_or_
     assert NAMES(api(boss).get("/api/v1/staff/list", {"is_limit": 0, "status": 1})) == ["Ann"]
     assert api(store_only).get("/api/v1/staff/list", {"is_limit": 0}).status_code == 200
     assert date.today().year > 2000
+
+
+def test_created_by_shows_the_name_of_a_staff_member_who_added_the_person():
+    admin, boss = make("admin", "admin@example.com"), vendor()
+    maker = staff_of(boss, "maker@example.com", first="Dee")  # the name is only on the staff record
+    User.objects.filter(pk=maker.pk).update(first_name=None, last_name=None)
+    staff_of(maker, "made@example.com", first="Eve")
+    rows = {m["first_name"]: m for m in api(admin).get("/api/v1/staff/list").json()["records"]}
+    assert rows["Eve"]["created_by"] == "Dee Q"
+    assert rows["Dee"]["created_by"] == "A Z"
+
+
+def test_search_finds_a_full_name_a_position_and_ignores_stray_whitespace():
+    admin, boss = make("admin", "admin@example.com"), vendor()
+    staff_of(boss, "dy@example.com", first="DY")  # last name "Q", position "Cashier"
+    staff_of(boss, "iron@example.com", first="Iron")
+    client = api(admin)
+    found = lambda word: NAMES(client.get("/api/v1/staff/list", {"keyword": word}))  # noqa: E731
+    assert found("DY Q") == ["DY"] and found("q dy") == ["DY"]  # a full name, in either order
+    assert sorted(found("Cashier")) == ["DY", "Iron"] and found("DY Cashier") == ["DY"]  # the position too
+    assert found("\tdy@example.com") == ["DY"] and found("  DY   Q ") == ["DY"]  # a pasted tab or spaces
+    assert found("DY Nobody") == []  # every word must match

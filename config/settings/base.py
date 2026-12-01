@@ -53,14 +53,43 @@ ACCESS_TOKEN_DAYS = env.int("ACCESS_TOKEN_DAYS", default=7)
 # Files uploaded through the API (task B7). Served by the web server in production, by Django in development.
 UPLOAD_ROOT = BASE_DIR / "media" / "images"
 UPLOAD_DIR_NAME = "uploads"
-# Mail. Development prints emails in the console; production sets EMAIL_URL (smtp://user:pass@host:587).
-EMAIL_CONFIG = env.email_url("EMAIL_URL", default="consolemail://")
-vars().update(EMAIL_CONFIG)
-DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", default="Pantheia <no-reply@pantheia.com>")
+# Mail. Either EMAIL_URL (smtp://user:pass@host:587), or the MAIL_* names the Laravel .env used (MAIL_HOST, MAIL_PORT,
+# MAIL_USERNAME, MAIL_PASSWORD, MAIL_ENCRYPTION), so an existing .env keeps working. With neither, development prints
+# the emails in the console.
+if env("EMAIL_URL", default=""):
+    vars().update(env.email_url("EMAIL_URL"))
+elif env("MAIL_HOST", default=""):
+    EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
+    EMAIL_HOST = env("MAIL_HOST")
+    EMAIL_PORT = env.int("MAIL_PORT", default=587)
+    EMAIL_HOST_USER = env("MAIL_USERNAME", default="")
+    EMAIL_HOST_PASSWORD = env("MAIL_PASSWORD", default="")
+    _encryption = env("MAIL_ENCRYPTION", default="tls").strip().lower()
+    EMAIL_USE_SSL = _encryption == "ssl"
+    EMAIL_USE_TLS = _encryption in ("tls", "starttls")
+    EMAIL_TIMEOUT = 20  # a mail server that does not answer must not hold a request for ever
+else:
+    EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
+_mail_from = env("MAIL_EMAIL_ADDRESS", default="")
+DEFAULT_FROM_EMAIL = env(
+    "DEFAULT_FROM_EMAIL", default=f"Pantheia <{_mail_from}>" if _mail_from else "Pantheia <no-reply@pantheia.com>"
+)
 # Where the admin panel is, for the links in the mails it sends (a new staff member is sent to set a password there)
 ADMIN_URL = env("ADMIN_URL", default="http://localhost:3000")
 # The customer site: a vendor asked for more information is sent to its sign up page to correct the application
 STOREFRONT_URL = env("STOREFRONT_URL", default="http://localhost:3001")
+# The look of the mails: pictures are fetched by the reader's mail program, so this must be an address anyone can open
+# (the logo and the social icons the old system served from its public/images folder).
+# The Amazon S3 bucket of the old system. The API does not store anything in it (uploads go to the server's disk, see
+# apps/uploads/storage.py); these are read only by `manage.py check_s3`, which tells whether the keys and the bucket work.
+AWS_ACCESS_KEY_ID = env("AWS_ACCESS_KEY_ID", default="")
+AWS_SECRET_ACCESS_KEY = env("AWS_SECRET_ACCESS_KEY", default="")
+AWS_DEFAULT_REGION = env("AWS_DEFAULT_REGION", default="")
+AWS_BUCKET = env("AWS_BUCKET", default="")
+AWS_URL = env("AWS_URL", default="")
+EMAIL_ASSET_BASE_URL = env("EMAIL_ASSET_BASE_URL", default="https://api.pantheia.com/public/images")
+HELP_CENTER_URL = env("HELP_CENTER_URL", default="https://pantheia.com/help-center")
+SUPPORT_EMAIL = env("SUPPORT_EMAIL", default="support@pantheia.com")
 # The role a vendor gets when it is approved and has none. Laravel set role 137 ("Vendors Role") on EVERY status change,
 # which also wiped a role an admin had given the vendor; now only an approved vendor with no role gets it.
 VENDOR_DEFAULT_ROLE_ID = env.int("VENDOR_DEFAULT_ROLE_ID", default=137)

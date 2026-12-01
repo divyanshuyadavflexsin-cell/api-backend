@@ -208,3 +208,22 @@ def test_audit_mode_lets_a_denied_request_through_but_logs_it(world, caplog):
         assert client.get(LIST).status_code == 200
     assert any("WOULD DENY GET /api/v1/product/attribute/list" in r.message for r in caplog.records)
     assert client.get(LIST).status_code == 403  # back to enforcing
+
+
+def test_audit_mode_never_lets_through_a_view_that_declares_no_policy(world):
+    class Forgotten:
+        pass
+
+    request = APIRequestFactory().get("/x")
+    request.user = User(user_type="admin", is_deleted=False)
+    with override_settings(POLICY_MODE="audit"):
+        assert PolicyPermission().has_permission(request, Forgotten()) is False
+
+
+def test_production_refuses_to_start_in_audit_mode(monkeypatch):
+    import subprocess
+    import sys
+
+    code = "import os; os.environ.update(SECRET_KEY='x'*40, ALLOWED_HOSTS='a', DATABASE_URL='sqlite://:memory:', POLICY_MODE='audit'); import config.settings.prod"
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=".")  # noqa: S603
+    assert "POLICY_MODE must be" in done.stderr

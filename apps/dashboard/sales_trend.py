@@ -14,7 +14,6 @@ from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.orders.order_scopes import order_items_visible_to
-from apps.vendors.models import Store
 
 MAX_DAYS = 3660  # ten years
 
@@ -122,8 +121,10 @@ def vendors_for_filter(user: User, country_id: int) -> list[dict]:
     """The vendors an admin may pick in the dashboard filters (Laravel `vendor/list-by-country`)."""
     if user.user_type not in ("admin", "sub_admin"):
         return []
-    stores = Store.objects.filter(country_id=country_id, is_deleted=False).values("created_by")
-    vendors = User.objects.filter(user_type="supplier", is_deleted=False, pk__in=stores).order_by("first_name")
+    # As in Laravel: a vendor belongs to the country on their own account (not to wherever their stores are).
+    vendors = User.objects.filter(user_type="supplier", is_deleted=False, country_id=country_id).order_by(
+        "first_name", "id"
+    )
     return [
         {"id": v.pk, "name": f"{v.first_name or ''} {v.last_name or ''}".strip(), "email": v.email} for v in vendors
     ]

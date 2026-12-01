@@ -5,10 +5,11 @@ for every product (category, breadcrumb, attributes, one for each attribute and 
 products is read first, then categories, attributes, galleries and prices in one query each.
 """
 
-from django.db.models import Case, IntegerField, OuterRef, Q, QuerySet, Subquery, Value, When
+from django.db.models import Case, IntegerField, OuterRef, QuerySet, Subquery, Value, When
 
 from apps.common.api import ListParams
 from apps.common.files import stored_file_url
+from apps.common.search import words_match
 from apps.locations.models import Language
 from apps.vendors.models import StoreAddress
 
@@ -63,12 +64,7 @@ def list_products(
     if params.alphabet:
         qs = qs.filter(product_name__istartswith=params.alphabet)
     if params.keyword:
-        qs = qs.filter(
-            Q(product_name__icontains=params.keyword)
-            | Q(store_name__icontains=params.keyword)
-            | Q(product_sku__icontains=params.keyword)
-            | Q(brand__icontains=params.keyword)
-        )
+        qs = qs.filter(words_match(params.keyword, "product_name", "store_name", "product_sku", "brand"))
     total = qs.count()
     column = params.order_by if params.order_by in SORTABLE else "id"
     page = list(

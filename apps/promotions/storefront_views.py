@@ -4,7 +4,7 @@ from apps.catalog.models import Product
 from apps.common.storefront import PublicStorefrontView, ascii_int, body
 from apps.vendors.models import Store
 
-from .recurring_selectors import offers_for
+from .recurring_offers import offers_for
 
 MAX_PRODUCTS = 50
 

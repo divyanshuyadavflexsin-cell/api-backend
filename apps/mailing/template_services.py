@@ -2,11 +2,11 @@
 reuses for custom mails."""
 
 from django.db import transaction
-from django.db.models import Q
 from django.utils import timezone
 
 from apps.common.api import ListParams
 from apps.common.html import clean_html, has_content
+from apps.common.search import words_match
 
 from .models import MailPlaceholder, MailTemplate
 
@@ -34,11 +34,7 @@ def list_templates(params: ListParams) -> tuple[list[dict], int]:
     if params.alphabet:
         qs = qs.filter(title__istartswith=params.alphabet)
     if params.keyword:
-        qs = qs.filter(
-            Q(title__icontains=params.keyword)
-            | Q(subject__icontains=params.keyword)
-            | Q(body__icontains=params.keyword)
-        )
+        qs = qs.filter(words_match(params.keyword, "title", "subject", "body"))
     total = qs.count()
     column = params.order_by.lower() if params.order_by.lower() in SORTABLE else "id"
     rows = qs.order_by(f"{'-' if params.descending else ''}{column}", "-id")[

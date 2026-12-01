@@ -20,9 +20,9 @@ class PolicyPermission(BasePermission):
     def has_permission(self, request, view):
         policy = policy_of(view, request.method)
         audit = getattr(settings, "POLICY_MODE", "enforce") == "audit"
-        if policy is None:
+        if policy is None:  # never let through, even in audit mode: nobody said who may call it
             logger.error("%s declares no policy: refused", type(view).__name__)
-            return audit
+            return False
         if allows(policy, request.user):
             return True
         if audit and request.user and request.user.is_authenticated:
