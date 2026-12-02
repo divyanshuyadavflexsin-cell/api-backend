@@ -15,6 +15,9 @@ BASE = "/api/v1/chat"
 
 @pytest.fixture(autouse=True)
 def world(db):
+    from django.core.cache import cache
+
+    cache.clear()  # the send limit counts in the cache, which the tests share
     Country.objects.create(id=1, name="India")
     Country.objects.create(id=2, name="Panama")
     Language.objects.create(id=1, language_name="English", language_code="en", sort_order=1)
@@ -320,7 +323,123 @@ def test_an_admin_can_mark_a_request_done_and_the_next_message_reopens_it_and_a_
     vendor.post(url, {"message": "Not fixed", "done": True}, format="json")  # a vendor cannot close it
     assert ChatConversation.objects.get(pk=conv).status == "open"
     ChatConversation.objects.filter(pk=conv).update(status="closed")
-    assert (
-        vendor.post(url, {"message": "x"}, format="json").json()["message"] == "You cannot write in this conversation."
-    )
+    assert vendor.post(url, {"message": "x"}, format="json").json()["message"] == "This conversation is closed."
     assert vendor.get(url).json()["conversation"]["can_write"] is False
+
+
+# ------------------------------------------------------------------------------------------------ hard cases
+def test_text_the_database_cannot_keep_is_cleaned_instead_of_crashing(team):
+    vendor = api(team["vendor"])
+    sent = write(vendor, team["admin"], "a\x00b \U0001f600 ok", subject="Su\x00bject").json()
+    assert sent["status"] is True
+    stored = ChatMessage.objects.get()
+    assert stored.body == "ab \U0001f600 ok" and stored.subject == "Subject"
+    raw = (
+        '{"user_id": ' + str(team["admin"].pk) + ', "subject": "s", "message": "bad \\ud800 surrogate"}'
+    )  # a browser's JSON
+    lone = vendor.post(f"{BASE}/conversations/start", data=raw, content_type="application/json").json()
+    assert lone["status"] is True and ChatMessage.objects.latest("id").body == "bad  surrogate"
+    assert write(vendor, team["admin"], "\x00\x00").json()["message"] == "The message field is required."
+
+
+@pytest.mark.parametrize("huge", ["9" * 30, "-1", "0", "abc", "1.5"])
+def test_odd_ids_are_refused_without_a_server_error(team, huge):
+    admin = api(team["admin"])
+    assert admin.get(f"{BASE}/conversations/{huge}/messages").status_code in (200, 404)  # no 500
+    result = admin.post(f"{BASE}/conversations/start", {"user_id": huge, "message": "x"}, format="json")
+    assert result.status_code == 200 and result.json()["status"] is False
+
+
+def test_two_old_conversations_between_the_same_people_read_as_one_chat(team):
+    t = team
+    old = ChatConversation.objects.create(vendor=t["vendor"], admin=t["admin"], subject="old", status="open")
+    new = ChatConversation.objects.create(vendor=t["vendor"], admin=t["admin"], subject="new", status="open")
+    ChatMessage.objects.create(conversation=old, sender=t["vendor"], body="first, in the old one", subject="old")
+    ChatMessage.objects.create(conversation=new, sender=t["admin"], body="second, in the new one", subject="new")
+    for who in ("vendor", "admin"):
+        got = api(t[who]).get(f"{BASE}/conversations/{new.pk}/messages").json()["records"]
+        assert [m["body"] for m in got] == ["first, in the old one", "second, in the new one"]
+    contact = next(c for c in api(t["admin"]).get(f"{BASE}/contacts").json()["records"] if c["id"] == t["vendor"].pk)
+    assert contact["conversation_id"] == new.pk  # the newest one is where new messages go
+    again = write(api(t["vendor"]), t["admin"], "third").json()
+    assert again["conversation_id"] == new.pk and ChatConversation.objects.count() == 2
+    assert api(t["admin"]).get(f"{BASE}/unread-count").json()["unread_count"] == 2  # both old and new vendor messages
+    assert api(t["admin"]).post(f"{BASE}/conversations/{old.pk}/seen").json()["updated"] == 2  # one read for the pair
+    assert api(t["admin"]).get(f"{BASE}/unread-count").json()["unread_count"] == 0
+    inbox = api(t["admin"]).get(f"{BASE}/conversations").json()["records"]
+    assert [c["id"] for c in inbox] == [new.pk]  # one line for the pair
+
+
+def test_nobody_can_write_to_a_person_who_has_been_deleted_or_switched_off_since(team):
+    t = team
+    conv = write(api(t["vendor"]), t["admin"]).json()["conversation_id"]
+    User.objects.filter(pk=t["admin"].pk).update(status=0)
+    got = api(t["vendor"]).get(f"{BASE}/conversations/{conv}/messages").json()
+    assert got["conversation"]["can_write"] is False and got["conversation"]["write_problem"] == (
+        "This person is no longer available."
+    )
+    url = f"{BASE}/conversations/{conv}/messages"
+    assert api(t["vendor"]).post(url, {"message": "x"}, format="json").json()["message"] == (
+        "This person is no longer available."
+    )
+    User.objects.filter(pk=t["admin"].pk).update(status=1)
+    assert api(t["vendor"]).post(url, {"message": "back"}, format="json").json()["status"] is True
+
+
+def test_messages_cannot_be_sent_faster_than_the_limit(team):
+    vendor = api(team["vendor"])
+    conv = write(vendor, team["admin"]).json()["conversation_id"]
+    url = f"{BASE}/conversations/{conv}/messages"
+    answers = [vendor.post(url, {"message": f"m{n}"}, format="json").json() for n in range(40)]
+    assert sum(a["status"] for a in answers) == 29  # 30 in a minute, the first message was one of them
+    assert answers[-1]["message"] == "You are sending messages too fast. Please wait a moment."
+    assert api(team["admin"]).post(url, {"message": "still fine"}, format="json").json()["status"] is True  # per person
+
+
+@pytest.mark.django_db(transaction=True)
+def test_two_first_messages_sent_at_the_same_moment_make_one_conversation():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from django.db import connection
+
+    from apps.chat import services
+
+    Country.objects.get_or_create(id=1, defaults={"name": "India"})
+    admin, vendor = make("admin", "race-admin@example.com"), make("vendor", "race-vendor@example.com")
+    start = Barrier(2)
+
+    def first_message(sender, other):
+        try:
+            start.wait(timeout=10)  # both begin together, each with no conversation to find
+            return services.start_conversation(user=sender, other_id=other.pk, country_id=1, subject="Hi", body="hello")
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = [pool.submit(first_message, admin, vendor), pool.submit(first_message, vendor, admin)]
+        conversations = {r.result()[0].pk for r in results}
+    assert len(conversations) == 1 and ChatConversation.objects.count() == 1
+    assert ChatMessage.objects.count() == 2
+
+
+def test_the_people_list_takes_a_few_queries_however_many_people_there_are(team, django_assert_max_num_queries):
+    for n in range(25):
+        boss = make("vendor", f"bulk{n}@example.com", f"Boss{n}")
+        staff_of(boss, f"bulkstaff{n}@example.com", f"Bob{n}")
+    with django_assert_max_num_queries(16):
+        found = api(team["admin"]).get(f"{BASE}/contacts").json()
+    assert found["total"] >= 50 and len(found["records"]) == min(found["total"], 100)
+    staff_row = next(
+        c for c in found["records"] if c["user_type"] == "staff" and c["email"] == "bulkstaff3@example.com"
+    )
+    assert staff_row["vendor_name"] == "Boss3 Z"  # an admin is told which vendor a staff member works for
+
+
+def test_the_people_list_says_how_many_matched_when_it_shows_only_the_first_hundred(team):
+    for n in range(105):
+        make("vendor", f"many{n}@example.com", f"Many{n:03d}")
+    found = api(team["admin"]).get(f"{BASE}/contacts").json()
+    assert len(found["records"]) == 100 and found["total"] > 105
+    narrowed = api(team["admin"]).get(f"{BASE}/contacts", {"keyword": "many104"}).json()
+    assert [c["name"] for c in narrowed["records"]] == ["Many104 Z"] and narrowed["total"] == 1

@@ -30,12 +30,12 @@ class ContactsView(ChatView):
     """GET chat/contacts?keyword=: the people the user may write to, with the unread count of each."""
 
     def get(self, request):
-        rows = selectors.contacts(
+        found = selectors.contacts(
             user=request.user,
             country_id=country_id_from(request),
             keyword=request.query_params.get("keyword", "").strip(),
         )
-        return ok(records=rows)
+        return ok(**found)
 
 
 class UnreadCountView(ChatView):

@@ -66,8 +66,20 @@ def can_read(user, conversation: ChatConversation) -> bool:
     return user.user_type == "vendor" and conversation.vendor_id == user.pk and conversation.staff_id is not None
 
 
+def write_problem(user, conversation: ChatConversation) -> str | None:
+    """Why the user cannot write in this conversation, or None when they can."""
+    if user.pk not in parties(conversation):
+        return "You cannot write in this conversation."
+    if conversation.status == "closed":
+        return "This conversation is closed."
+    others = User.objects.filter(pk__in=parties(conversation) - {user.pk})
+    if any(not _active(person) for person in others) or others.count() != len(parties(conversation) - {user.pk}):
+        return "This person is no longer available."  # deleted or switched off since the conversation began
+    return None
+
+
 def can_write(user, conversation: ChatConversation) -> bool:
-    return user.pk in parties(conversation) and conversation.status != "closed"
+    return write_problem(user, conversation) is None
 
 
 def _active(user: User | None) -> bool:

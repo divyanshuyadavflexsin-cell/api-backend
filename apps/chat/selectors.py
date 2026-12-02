@@ -2,7 +2,7 @@
 
 from django.db.models import Count, Max, OuterRef, Q, Subquery
 
-from apps.accounts.models import User
+from apps.accounts.models import StaffMember, User
 from apps.accounts.role_selectors import person_names
 from apps.accounts.staff_scopes import staff_users_visible_to
 from apps.common.api import laravel_datetime
@@ -10,7 +10,8 @@ from apps.payments.payment_history import vendor_of_staff
 from apps.vendors.vendor_scopes import vendors_visible_to
 
 from .models import ChatConversation, ChatMessage
-from .rules import PLATFORM, can_read, parties, party_filter
+from .rules import PLATFORM, can_read, can_write, parties, party_filter, write_problem
+from .services import pair_of
 
 MESSAGE_PAGE = 50
 MAX_PAGE = 200
@@ -40,7 +41,9 @@ def _threads_of(user: User) -> dict[int, dict]:
         ChatConversation.objects.filter(party_filter(user), chatmessage__isnull=False)
         .annotate(
             unread=Count(
-                "chatmessage", filter=Q(chatmessage__read_at__isnull=True) & ~Q(chatmessage__sender_id=user.pk)
+                "chatmessage",
+                filter=Q(chatmessage__read_at__isnull=True) & ~Q(chatmessage__sender_id=user.pk),
+                distinct=True,
             ),
             newest=Max("chatmessage__created_at"),
             newest_id=Max("chatmessage__id"),
@@ -60,33 +63,50 @@ def _threads_of(user: User) -> dict[int, dict]:
     return out
 
 
-def contacts(*, user: User, country_id: int, keyword: str = "", limit: int = CONTACT_LIMIT) -> list[dict]:
-    people = _candidates(user, country_id).filter(is_deleted=False).exclude(pk=user.pk)
+def _vendor_names(staff_ids: list[int]) -> dict[int, str]:
+    """For each staff member, the name of the vendor who created them (two queries for all of them)."""
+    boss_of: dict[int, int] = {}
+    for user_id, created_by in (
+        StaffMember.objects.filter(user_id__in=staff_ids, is_deleted=False)
+        .order_by("id")
+        .values_list("user_id", "created_by")
+    ):
+        if str(created_by or "").isdigit():
+            boss_of[user_id] = int(created_by)
+    names = person_names(list(set(boss_of.values())))
+    return {staff: names[str(boss)] for staff, boss in boss_of.items() if names.get(str(boss))}
+
+
+def contacts(*, user: User, country_id: int, keyword: str = "", limit: int = CONTACT_LIMIT) -> dict:
+    """The people the user may write to, those with a conversation first. `total` is how many matched, so the screen can
+    say when only the first `limit` are shown."""
+    people = list(_candidates(user, country_id).filter(is_deleted=False).exclude(pk=user.pk))
     threads = _threads_of(user)
-    names = person_names(list(people.values_list("pk", flat=True)))
+    names = person_names([p.pk for p in people])
     found = [p for p in people if not keyword or _matches(keyword, f"{_name(names, p)} {p.email}")]
-    bosses = {s.pk: vendor_of_staff(s) for s in found if s.user_type == "staff"} if user.user_type in PLATFORM else {}
-    rows = []
-    for person in found:
-        thread = threads.get(person.pk, {})
-        boss = bosses.get(person.pk)
-        rows.append(
-            {
-                "id": person.pk,
-                "name": _name(names, person),
-                "email": person.email,
-                "user_type": person.user_type,
-                "vendor_name": (_name(person_names([boss.pk]), boss)) if boss else None,
-                "conversation_id": thread.get("conversation_id"),
-                "unread_count": thread.get("unread_count", 0),
-                "last_message_at": laravel_datetime(thread.get("last_message_at")),
-                "_order": thread.get("last_message_id") or 0,
-            }
-        )
+    rows = [
+        {
+            "id": p.pk,
+            "name": _name(names, p),
+            "email": p.email,
+            "user_type": p.user_type,
+            "vendor_name": None,
+            "conversation_id": threads.get(p.pk, {}).get("conversation_id"),
+            "unread_count": threads.get(p.pk, {}).get("unread_count", 0),
+            "last_message_at": laravel_datetime(threads.get(p.pk, {}).get("last_message_at")),
+            "_order": threads.get(p.pk, {}).get("last_message_id") or 0,
+        }
+        for p in found
+    ]
     rows.sort(key=lambda r: (-(r["unread_count"] > 0), -r["_order"], r["name"].lower()))
-    for r in rows:
+    shown = rows[:limit]
+    if user.user_type in PLATFORM:  # an admin sees which vendor each staff member works for (only for the ones shown)
+        vendors = _vendor_names([r["id"] for r in shown if r["user_type"] == "staff"])
+        for r in shown:
+            r["vendor_name"] = vendors.get(r["id"])
+    for r in shown:
         r.pop("_order")
-    return rows[:limit]
+    return {"records": shown, "total": len(rows)}
 
 
 def _matches(keyword: str, text: str) -> bool:
@@ -120,7 +140,7 @@ def messages(*, user: User, conversation_id: int, after_id: int = 0, before_id: 
     if conversation is None or not can_read(user, conversation):
         return None
     limit = max(1, min(MAX_PAGE, limit))
-    qs = ChatMessage.objects.filter(conversation=conversation).select_related("sender")
+    qs = ChatMessage.objects.filter(conversation__in=pair_of(conversation)).select_related("sender")
     if after_id:
         rows = list(qs.filter(pk__gt=after_id).order_by("pk")[:MAX_PAGE])
         more = False
@@ -138,7 +158,8 @@ def messages(*, user: User, conversation_id: int, after_id: int = 0, before_id: 
             "vendor_id": conversation.vendor_id,
             "admin_id": conversation.admin_id,
             "staff_id": conversation.staff_id,
-            "can_write": user.pk in parties(conversation) and conversation.status != "closed",
+            "can_write": can_write(user, conversation),
+            "write_problem": write_problem(user, conversation),
         },
         "records": [_message_record(m, user, names) for m in rows],
         "has_more": more,
@@ -165,10 +186,21 @@ def conversations(*, user: User, status: str = "", limit: int = 50) -> list[dict
     qs = qs.annotate(
         last_body=Subquery(last.values("body")[:1]),
         last_at=Subquery(last.values("created_at")[:1]),
-        unread=Count("chatmessage", filter=Q(chatmessage__read_at__isnull=True) & ~Q(chatmessage__sender_id=user.pk)),
-    ).order_by("-last_at")[:limit]
-    return [
-        {
+        last_id=Subquery(last.values("pk")[:1]),
+        unread=Count(
+            "chatmessage",
+            filter=Q(chatmessage__read_at__isnull=True) & ~Q(chatmessage__sender_id=user.pk),
+            distinct=True,
+        ),
+    ).order_by("-last_id")  # by the last message, not its time: old rows can lack one
+    rows: dict[tuple, dict] = {}
+    for c in qs:  # one line per pair of people: the newest conversation, with the unread of all of them
+        key = (c.vendor_id, c.admin_id, c.staff_id)
+        unread = c.unread if user.pk in parties(c) else 0
+        if key in rows:
+            rows[key]["unread_count"] += unread
+            continue
+        rows[key] = {
             "id": c.pk,
             "subject": c.subject,
             "status": c.status,
@@ -177,7 +209,6 @@ def conversations(*, user: User, status: str = "", limit: int = 50) -> list[dict
             "staff_id": c.staff_id,
             "last_message_body": c.last_body,
             "last_message_at": laravel_datetime(c.last_at),
-            "unread_count": c.unread if user.pk in parties(c) else 0,
+            "unread_count": unread,
         }
-        for c in qs
-    ]
+    return list(rows.values())[:limit]
