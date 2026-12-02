@@ -80,8 +80,11 @@ def _vendor_names(staff_ids: list[int]) -> dict[int, str]:
 def contacts(*, user: User, country_id: int, keyword: str = "", limit: int = CONTACT_LIMIT) -> dict:
     """The people the user may write to, those with a conversation first. `total` is how many matched, so the screen can
     say when only the first `limit` are shown."""
-    people = list(_candidates(user, country_id).filter(is_deleted=False).exclude(pk=user.pk))
     threads = _threads_of(user)
+    # the people of the chosen country, plus anyone already talking with the user (whatever their country): a message
+    # counted on the badge must always be reachable from the list
+    wanted = Q(pk__in=_candidates(user, country_id).values("pk")) | Q(pk__in=list(threads))
+    people = list(User.objects.filter(wanted, is_deleted=False).exclude(pk=user.pk))
     names = person_names([p.pk for p in people])
     found = [p for p in people if not keyword or _matches(keyword, f"{_name(names, p)} {p.email}")]
     rows = [
@@ -211,4 +214,9 @@ def conversations(*, user: User, status: str = "", limit: int = 50) -> list[dict
             "last_message_at": laravel_datetime(c.last_at),
             "unread_count": unread,
         }
-    return list(rows.values())[:limit]
+    shown = list(rows.values())[:limit]
+    names = person_names([pk for r in shown for pk in (r["admin_id"], r["staff_id"]) if pk])
+    for r in shown:  # the screen names the two people (an overseeing vendor needs to know who talked to whom)
+        r["admin_name"] = names.get(str(r["admin_id"])) if r["admin_id"] else None
+        r["staff_name"] = names.get(str(r["staff_id"])) if r["staff_id"] else None
+    return shown

@@ -4,8 +4,9 @@ from rest_framework.views import APIView
 
 from apps.authn.policy import PANEL_USER
 from apps.common.api import country_id_from, fail, ok
+from apps.common.attempts import bump
 
-from . import selectors, services
+from . import selectors, services, tickets
 from .rules import ChatError, chat_allowed
 
 
@@ -19,6 +20,9 @@ class ChatView(APIView):
         super().initial(request, *args, **kwargs)
         if not chat_allowed(request.user):
             raise PermissionDenied()
+
+
+TICKET_LIMIT = 20  # tickets a person may ask for in a minute (a page asks once per connection)
 
 
 def _int(value, default: int = 0) -> int:
@@ -114,3 +118,14 @@ class SeenView(ChatView):
             return ok(**services.mark_seen(user=request.user, conversation_id=conversation_id))
         except ChatError as error:
             return fail(str(error))
+
+
+class SocketTicketView(ChatView):
+    """POST chat/socket-ticket: a one-time ticket the page shows to the live chat socket (see tickets.py)."""
+
+    def post(self, request):
+        if bump(f"chat-ticket:{request.user.pk}", 60) > TICKET_LIMIT:
+            return fail("Too many attempts. Please wait a moment.")
+        response = ok(ticket=tickets.issue_ticket(request.auth), expires_in=tickets.TICKET_SECONDS)
+        response["Cache-Control"] = "no-store"  # a ticket is never kept by a browser or a proxy
+        return response

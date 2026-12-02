@@ -7,6 +7,7 @@ from django.utils import timezone
 from apps.accounts.models import User
 from apps.common.attempts import bump
 
+from . import live
 from .models import ChatConversation, ChatConversationParticipant, ChatMessage
 from .rules import ChatError, can_read, parties, resolve_other, thread_key, write_problem
 
@@ -69,6 +70,7 @@ def _add_message(conversation: ChatConversation, sender, body: str, subject: str
     if subject:
         conversation.subject = subject
     conversation.save(update_fields=["last_message_at", "updated_at", "status", "subject"])
+    transaction.on_commit(lambda: live.message_created(message.pk), robust=True)  # once it is saved
     return message
 
 
@@ -139,4 +141,6 @@ def mark_seen(*, user, conversation_id: int) -> dict:
         .exclude(sender_id=user.pk)
         .update(read_at=now, updated_at=now)
     )
+    if updated:
+        transaction.on_commit(lambda: live.messages_seen(conversation, user.pk), robust=True)
     return {"updated": updated, "unread_count": 0}

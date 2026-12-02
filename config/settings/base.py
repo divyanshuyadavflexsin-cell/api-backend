@@ -1,5 +1,6 @@
 """Settings shared by every environment. Anything secret or environment-specific comes from env vars."""
 
+import importlib.util
 from pathlib import Path
 
 import environ
@@ -16,6 +17,7 @@ DEBUG = env.bool("DEBUG", default=False)
 ALLOWED_HOSTS = env.list("ALLOWED_HOSTS", default=[])
 
 INSTALLED_APPS = [
+    *(["daphne"] if importlib.util.find_spec("daphne") else []),  # makes `runserver` speak WebSocket too
     "django.contrib.contenttypes",
     "django.contrib.auth",
     "rest_framework",
@@ -83,7 +85,7 @@ STOREFRONT_URL = env("STOREFRONT_URL", default="http://localhost:3001")
 # The look of the mails: pictures are fetched by the reader's mail program, so this must be an address anyone can open
 # (the logo and the social icons the old system served from its public/images folder).
 # The Amazon S3 bucket of the old system. The API does not store anything in it (uploads go to the server's disk, see
-# apps/uploads/storage.py); these are read only by `manage.py check_s3`, which tells whether the keys and the bucket work.
+# apps/uploads/storage.py); these are read only by `manage.py check_s3`, which tells whether the keys and bucket work.
 AWS_ACCESS_KEY_ID = env("AWS_ACCESS_KEY_ID", default="")
 AWS_SECRET_ACCESS_KEY = env("AWS_SECRET_ACCESS_KEY", default="")
 AWS_DEFAULT_REGION = env("AWS_DEFAULT_REGION", default="")
@@ -128,6 +130,17 @@ TEMPLATES = [
 ROOT_URLCONF = "config.urls"
 WSGI_APPLICATION = "config.wsgi.application"
 ASGI_APPLICATION = "config.asgi.application"
+
+# Live chat (WebSocket). The channel layer carries events between workers: Redis in production (CHANNEL_REDIS_URL), or
+# memory for one development process. Origins allowed to open the socket: the admin address, e.g. https://admin.pantheia.com.
+# Closed unless listed: with no list, only development (DEBUG) allows any origin, so a forgotten setting never opens it.
+CHAT_WS_ALLOWED_ORIGINS = env.list("CHAT_WS_ALLOWED_ORIGINS", default=["*"] if DEBUG else [])
+_channel_redis = env("CHANNEL_REDIS_URL", default="")
+CHANNEL_LAYERS = {
+    "default": {"BACKEND": "channels_redis.core.RedisChannelLayer", "CONFIG": {"hosts": [_channel_redis]}}
+    if _channel_redis
+    else {"BACKEND": "channels.layers.InMemoryChannelLayer"}
+}
 
 # The Laravel API has no trailing slashes (`login`, `product/list`). Keep URLs identical.
 APPEND_SLASH = False

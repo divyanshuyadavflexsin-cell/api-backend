@@ -443,3 +443,143 @@ def test_the_people_list_says_how_many_matched_when_it_shows_only_the_first_hund
     assert len(found["records"]) == 100 and found["total"] > 105
     narrowed = api(team["admin"]).get(f"{BASE}/contacts", {"keyword": "many104"}).json()
     assert [c["name"] for c in narrowed["records"]] == ["Many104 Z"] and narrowed["total"] == 1
+
+
+def test_a_vendor_sees_who_talked_to_whom_in_the_chats_their_staff_have_with_admins(team):
+    t = team
+    own = write(api(t["vendor"]), t["staff"], "vendor to own staff").json()["conversation_id"]
+    oversight = write(api(t["staff"]), t["admin"], "staff to admin").json()["conversation_id"]
+    write(api(t["rival_staff"]), t["admin"], "someone else's staff")
+    listed = {c["id"]: c for c in api(t["vendor"]).get(f"{BASE}/conversations").json()["records"]}
+    assert set(listed) == {own, oversight}  # their own chat and their staff's chat with the admin, nothing else
+    assert (listed[oversight]["staff_name"], listed[oversight]["admin_name"]) == ("Sam Z", "Ada Z")
+    assert listed[own]["admin_id"] is None and listed[own]["admin_name"] is None
+
+
+# ------------------------------------------------------------------------------------------------------- live chat
+@pytest.fixture
+def pushed(monkeypatch):
+    """The events that would be pushed, as (user id, event) pairs, without needing the channel layer."""
+    from apps.chat import live
+
+    sent: list[tuple[int, dict]] = []
+    monkeypatch.setattr(live, "_send", lambda user_id, event: sent.append((user_id, event)))
+    return sent
+
+
+def test_a_new_message_is_pushed_to_the_two_people_and_to_the_vendor_overseeing(
+    team, pushed, django_capture_on_commit_callbacks
+):
+    t = team
+    with django_capture_on_commit_callbacks(execute=True):
+        write(api(t["staff"]), t["admin"], "live one")
+    by_user = {user_id: event for user_id, event in pushed}
+    assert set(by_user) == {t["staff"].pk, t["admin"].pk, t["vendor"].pk}  # nobody else hears of it
+    assert by_user[t["admin"].pk]["unread_count"] == 1 and by_user[t["admin"].pk]["oversight"] is False
+    assert by_user[t["staff"].pk]["record"]["is_me"] is True and by_user[t["admin"].pk]["record"]["is_me"] is False
+    assert by_user[t["vendor"].pk]["oversight"] is True and by_user[t["vendor"].pk]["unread_count"] == 0
+
+
+def test_nothing_is_pushed_for_a_message_that_was_not_saved(team, pushed, django_capture_on_commit_callbacks):
+    with django_capture_on_commit_callbacks(execute=False):
+        write(api(team["vendor"]), team["admin"], "kept")
+    assert pushed == []  # the push waits for the commit, which these tests never ran
+
+
+def test_reading_pushes_seen_to_the_writer_and_a_cleared_badge_to_the_reader(
+    team, pushed, django_capture_on_commit_callbacks
+):
+    t = team
+    conv = write(api(t["vendor"]), t["admin"], "hello").json()["conversation_id"]
+    pushed.clear()
+    with django_capture_on_commit_callbacks(execute=True):
+        api(t["admin"]).post(f"{BASE}/conversations/{conv}/seen")
+    events = {user_id: event for user_id, event in pushed}
+    assert set(events) == {t["vendor"].pk, t["admin"].pk}
+    assert events[t["vendor"].pk]["type"] == "seen" and events[t["vendor"].pk]["by_me"] is False
+    assert events[t["admin"].pk]["by_me"] is True and events[t["admin"].pk]["unread_count"] == 0
+    pushed.clear()
+    with django_capture_on_commit_callbacks(execute=True):
+        api(t["admin"]).post(f"{BASE}/conversations/{conv}/seen")
+    assert pushed == []  # nothing new was read, nothing to tell
+
+
+def test_a_failing_channel_layer_never_stops_a_message(team, monkeypatch, django_capture_on_commit_callbacks):
+    from apps.chat import live
+
+    monkeypatch.setattr(live, "_send", lambda *a: (_ for _ in ()).throw(RuntimeError("redis is down")))
+    with django_capture_on_commit_callbacks(execute=True):
+        sent = write(api(team["vendor"]), team["admin"], "still sent")
+    assert sent.json()["status"] is True
+
+
+def test_a_socket_ticket_is_one_use_and_only_for_people_who_may_chat(team):
+    from apps.chat import tickets
+
+    token = lambda who: __import__("apps.authn.tokens", fromlist=["x"]).read_token(issue_token(who)[0])  # noqa: E731
+    stored = token(team["vendor"])
+    ticket = api(team["vendor"]).post(f"{BASE}/socket-ticket").json()["ticket"]
+    assert len(ticket) >= 40 and tickets.redeem_ticket(ticket) is not None
+    assert tickets.redeem_ticket(ticket) is None  # used
+    assert tickets.redeem_ticket("x" * 43) is None and tickets.redeem_ticket(None) is None
+    ticket = tickets.issue_ticket(stored)
+    stored.revoked_at = __import__("django.utils.timezone", fromlist=["x"]).now()
+    stored.save()
+    assert tickets.redeem_ticket(ticket) is None  # signed out meanwhile
+    assert api(make("staff", "nochat@example.com", chat=False)).post(f"{BASE}/socket-ticket").status_code == 403
+    assert APIClient().post(f"{BASE}/socket-ticket").status_code == 401
+
+
+# ---------------------------------------------------------------------------------------------------------- tidy_chat
+def test_tidy_merges_a_pairs_split_conversations_and_deletes_empty_ones_only_when_applied(team):
+    from apps.chat.tidy import tidy
+
+    t = team
+    first = write(api(t["vendor"]), t["admin"], "one").json()["conversation_id"]
+    # the old system's leftovers: a second conversation of the same pair holding a message, and empty ones
+    second = ChatConversation.objects.create(vendor=t["vendor"], admin=t["admin"], status="open")
+    ChatMessage.objects.create(conversation=second, sender=t["admin"], body="two", created_at=second.created_at)
+    ChatConversation.objects.create(vendor=t["rival"], admin=t["admin"], status="open")
+    other = write(api(t["rival_staff"]), t["admin"], "unrelated").json()["conversation_id"]
+
+    dry = tidy(apply=False)
+    assert (dry.pairs_merged, dry.messages_moved, dry.empty_deleted) == (1, 1, 1)
+    assert ChatConversation.objects.count() == 4  # a report changes nothing
+
+    done = tidy(apply=True)
+    assert (done.pairs_merged, done.messages_moved, done.empty_deleted) == (1, 1, 1)
+    kept = ChatConversation.objects.get(pk=second.pk)  # the one with the newest message
+    assert sorted(ChatMessage.objects.filter(conversation=kept).values_list("body", flat=True)) == ["one", "two"]
+    assert sorted(ChatConversation.objects.values_list("pk", flat=True)) == sorted([kept.pk, other])
+    assert not ChatConversation.objects.filter(pk=first).exists()
+    # the chat reads the same as before, now from one conversation
+    shown = api(t["vendor"]).get(f"{BASE}/conversations/{kept.pk}/messages").json()["records"]
+    assert [m["body"] for m in shown] == ["one", "two"]
+    assert tidy(apply=True) == type(done)()  # nothing left to do
+
+
+def test_a_socket_ticket_is_never_cached_and_asking_for_many_is_limited(team):
+    first = api(team["vendor"]).post(f"{BASE}/socket-ticket")
+    assert first["Cache-Control"] == "no-store"
+    answers = [api(team["vendor"]).post(f"{BASE}/socket-ticket").json() for _ in range(25)]
+    assert answers[-1] == {"status": False, "message": "Too many attempts. Please wait a moment.", "code": 200}
+    assert api(team["admin"]).post(f"{BASE}/socket-ticket").json()["status"] is True  # the limit is per person
+    assert api(team["rival"]).get(f"{BASE}/socket-ticket").status_code == 405  # a ticket is only ever made by POST
+
+
+def test_someone_who_wrote_from_another_country_stays_in_the_list_so_the_badge_can_be_followed(team):
+    t = team
+    far = staff_of(make("vendor", "far-vendor@example.com", "Far", country=2), "far-staff@example.com", "Fay")
+    far.country_id = 2
+    far.save()
+    assert write(api(far), t["admin"], "hello from Panama").json()["status"] is True
+    assert api(t["admin"], country=1).get(f"{BASE}/unread-count").json()["unread_count"] == 1
+    found = api(t["admin"], country=1).get(f"{BASE}/contacts").json()["records"]
+    row = next(c for c in found if c["id"] == far.pk)  # listed although the admin is looking at India
+    assert row["unread_count"] == 1 and row["conversation_id"] is not None
+    assert t["rival"].pk in ids(api(t["admin"], country=1))  # the usual people are still there
+    # and someone with no conversation from another country is still not offered
+    stranger = staff_of(make("vendor", "s-vendor@example.com", "Sol", country=2), "stranger@example.com", "Stu")
+    stranger.country_id = 2
+    stranger.save()
+    assert stranger.pk not in ids(api(t["admin"], country=1))
