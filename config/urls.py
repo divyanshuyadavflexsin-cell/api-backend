@@ -17,6 +17,7 @@ urlpatterns = [
     path("api/v1/", include("apps.locations.urls")),
     path("api/v1/", include("apps.promotions.urls")),
     path("api/v1/", include("apps.shopping.urls")),
+    path("api/v1/", include("apps.chat.urls")),
 ]
 
 if settings.DEBUG:

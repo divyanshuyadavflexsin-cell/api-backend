@@ -1,0 +1,114 @@
+"""Starting a conversation, sending a message and marking messages as seen."""
+
+from django.db import transaction
+from django.db.models import Max
+from django.utils import timezone
+
+from .models import ChatConversation, ChatConversationParticipant, ChatMessage
+from .rules import ChatError, can_read, can_write, parties, resolve_other, thread_key
+
+NOT_FOUND = "Conversation not found."
+
+
+def _clean_subject(raw) -> str | None:
+    text = str(raw).strip() if raw is not None else ""
+    if len(text) > 255:
+        raise ChatError("The subject may not be greater than 255 characters.")
+    return text or None
+
+
+def _clean_body(raw) -> str:
+    text = str(raw).strip() if raw is not None else ""
+    if not text:
+        raise ChatError("The message field is required.")
+    if len(text) > 5000:
+        raise ChatError("The message may not be greater than 5000 characters.")
+    return text
+
+
+def latest_thread(vendor_id: int, admin_id: int | None, staff_id: int | None) -> ChatConversation | None:
+    """The conversation of this pair: the one with the newest message (the old data holds many empty duplicates)."""
+    found = ChatConversation.objects.filter(vendor_id=vendor_id, admin_id=admin_id, staff_id=staff_id)
+    return found.annotate(newest=Max("chatmessage__id")).order_by("-newest", "-id").first()
+
+
+def _add_message(conversation: ChatConversation, sender, body: str, subject: str | None) -> ChatMessage:
+    now = timezone.now()
+    message = ChatMessage.objects.create(
+        conversation=conversation,
+        sender=sender,
+        body=body,
+        subject=subject or conversation.subject,
+        created_at=now,
+        updated_at=now,
+    )
+    conversation.last_message_at, conversation.updated_at, conversation.status = now, now, "open"
+    if subject:
+        conversation.subject = subject
+    conversation.save(update_fields=["last_message_at", "updated_at", "status", "subject"])
+    return message
+
+
+@transaction.atomic
+def start_conversation(*, user, other_id: int, country_id: int, subject, body) -> tuple[ChatConversation, ChatMessage]:
+    """The first message to a person, or the next one when the two already have a conversation."""
+    body, subject = _clean_body(body), _clean_subject(subject)
+    other = resolve_other(user, other_id, country_id)
+    vendor_id, admin_id, staff_id = thread_key(user, other)
+    conversation = latest_thread(vendor_id, admin_id, staff_id)
+    if conversation is None:
+        now = timezone.now()
+        conversation = ChatConversation.objects.create(
+            vendor_id=vendor_id,
+            admin_id=admin_id,
+            staff_id=staff_id,
+            requester=user,
+            created_by=user.pk,
+            subject=subject,
+            status="open",
+            created_at=now,
+            updated_at=now,
+        )
+    now = timezone.now()
+    ChatConversationParticipant.objects.bulk_create(
+        [
+            ChatConversationParticipant(conversation=conversation, user_id=pk, created_at=now, updated_at=now)
+            for pk in parties(conversation)
+        ],
+        ignore_conflicts=True,
+    )
+    return conversation, _add_message(conversation, user, body, subject)
+
+
+def _conversation(user, conversation_id: int, *, write: bool) -> ChatConversation:
+    conversation = ChatConversation.objects.filter(pk=conversation_id).first()
+    if conversation is None or not can_read(user, conversation):
+        raise ChatError(NOT_FOUND)  # the same words whether it exists or not: no hint about other people's chats
+    if write and not can_write(user, conversation):
+        raise ChatError("You cannot write in this conversation.")
+    return conversation
+
+
+@transaction.atomic
+def send_message(*, user, conversation_id: int, body, subject=None, done: bool = False) -> ChatMessage:
+    conversation = _conversation(user, conversation_id, write=True)
+    message = _add_message(conversation, user, _clean_body(body), _clean_subject(subject))
+    if done and user.user_type in ("admin", "sub_admin"):
+        conversation.status = "done"  # the admin marks the request as dealt with; the next message reopens it
+        conversation.save(update_fields=["status"])
+    return message
+
+
+def mark_seen(*, user, conversation_id: int) -> dict:
+    """Marks what the other person wrote as read. Only the two people in a conversation do this: an overseeing admin or
+    vendor reading it does not."""
+    conversation = _conversation(user, conversation_id, write=False)
+    if user.pk not in parties(conversation):
+        return {"updated": 0, "unread_count": 0}
+    now = timezone.now()
+    updated = (
+        ChatMessage.objects.filter(conversation=conversation, read_at__isnull=True)
+        .exclude(sender_id=user.pk)
+        .update(read_at=now, updated_at=now)
+    )
+    return {"updated": updated, "unread_count": 0}
