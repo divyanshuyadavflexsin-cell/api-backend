@@ -3,7 +3,7 @@ import json
 import pytest
 from rest_framework.test import APIClient
 
-from apps.accounts.models import Role, StaffMember, User
+from apps.accounts.models import Role, StaffMember, Subadmin, User
 from apps.accounts.role_catalog import ADMIN_MODULES, OTHER_MODULES
 from apps.authn.tokens import issue_token
 from apps.locations.models import Country, Language
@@ -227,11 +227,11 @@ def test_permissions_are_enforced(db):
 
 
 def test_a_staff_member_with_role_access_is_told_why_they_cannot_change_the_admins_role(db):
-    """The admin made the role `test123` and gave a staff member Role management. The staff member sees the admin's
-    roles (to give them to people) but may change only the ones they made, and is told so (not "not found")."""
-    admin = user()
+    """A vendor made the role `test123` and gave their staff member Role management. The staff member sees the
+    vendor's roles (to give them to people) but may change only the ones they made, and is told so (not "not found")."""
+    admin = user("vendor", "owner@example.com", first="Owner")
     admins_role = Role.objects.create(
-        name="test123", guard_name=str(admin.pk), country_id=1, permission=json.dumps(perm(ADMIN_MODULES))
+        name="test123", guard_name=str(admin.pk), country_id=1, permission=json.dumps(perm(Product=["VIEW"]))
     )
     staff = user("staff", "dy@example.com", first="DY")
     staff.role = Role.objects.create(
@@ -259,13 +259,13 @@ def test_a_staff_member_with_role_access_is_told_why_they_cannot_change_the_admi
     # an id the staff member cannot even see stays "not found", it must not reveal which roles exist
     hidden = Role.objects.create(name="hidden", guard_name="99999", country_id=1, permission="[]")
     assert client.delete(f"/api/v1/role/delete/{hidden.pk}").json()["message"] == "Role not found."
-    # the admin sees every role as editable
-    assert all(r["editable"] for r in api(admin).get("/api/v1/roles").json()["Roles"])
+    # an admin sees every role as editable
+    assert all(r["editable"] for r in api(user("admin", "boss2@example.com")).get("/api/v1/roles").json()["Roles"])
 
 
 def test_created_by_shows_the_name_of_a_staff_member_who_made_the_role(db):
     """A staff member's name is on their staff record, not on the user row, so "Created by" must look there."""
-    admin = user(first="Ann")
+    admin = user("vendor", "ann@example.com", first="Ann")
     staff = user("staff", "dy@example.com", first="")
     User.objects.filter(pk=staff.pk).update(first_name=None, last_name=None)
     StaffMember.objects.create(user=staff, language_id=1, created_by=admin.pk, first_name="Dee", last_name="Why")
@@ -331,3 +331,35 @@ def test_vendors_staff_and_sub_admins_never_see_the_built_in_roles_or_other_peop
         assert [r["name"] for r in seen] == (["Vendor made"] if who is vendor else [])
     assert mine.pk and admin_role.pk
     assert api(vendor).get(f"/api/v1/roles/{admin_role.pk}", {"system": 1}).json()["Roles"] == []
+
+
+def test_someone_an_admin_added_does_not_inherit_the_admins_roles(db):
+    """DY, a staff member made by the admin, used to see every role the admin made. Now only the roles DY made."""
+    admin = user(first="Harsh")
+    for name in ("Admins first", "Admins second"):
+        Role.objects.create(name=name, guard_name=str(admin.pk), country_id=1, permission=json.dumps(perm()))
+    dy_role = Role.objects.create(
+        name="Test123",
+        guard_name=str(admin.pk),
+        country_id=1,
+        permission=json.dumps(perm(**{"Role management": ["ADD", "VIEW", "DELETE"]})),
+    )
+    staff = user("staff", "dy@example.com", first="DY")
+    User.objects.filter(pk=staff.pk).update(role=dy_role.pk)
+    StaffMember.objects.create(user=staff, language_id=1, created_by=admin.pk)
+    sub = user("sub_admin", "sub@example.com", role=dy_role.pk)
+    Subadmin.objects.create(user=sub, language_id=1, created_by=admin.pk)
+
+    for person in (staff, sub):
+        client = api(person)
+        assert client.get("/api/v1/roles").json()["Roles"] == []  # none yet: they made none
+        made = client.post("/api/v1/role/create", {"name": "Mine", "permission": perm()}, format="json")
+        assert made.json()["status"] is True
+        assert [r["name"] for r in client.get("/api/v1/roles").json()["Roles"]] == ["Mine"]
+        asked = client.get("/api/v1/roles", {"keyword": "Admins"}).json()["Roles"]
+        assert asked == []  # not even by searching for them
+        taken = Role.objects.get(name="Admins first")
+        assert (
+            client.delete(f"/api/v1/role/delete/{taken.pk}").json()["message"] == "Role not found."
+        )  # no hint it exists
+    assert len(api(admin).get("/api/v1/roles").json()["Roles"]) == 3 + 2  # the admin still sees all, and what they made

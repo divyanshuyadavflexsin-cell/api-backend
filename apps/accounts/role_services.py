@@ -21,7 +21,11 @@ class RoleError(ValueError):
 
 
 def owner_ids_visible_to(user) -> set[int] | None:
-    """Whose roles the user sees: their own and those of the person who created them. None means everyone's (admin)."""
+    """Whose roles the user sees. None means everyone's (an admin).
+
+    Their own. A staff member or sub admin also sees the roles of the person who created them, so a vendor's staff share
+    the vendor's roles (to give them to the people they add). But NOT when that person is an admin or sub admin: the
+    admin's roles are the admin's own, and someone the admin added should not inherit every one of them."""
     if user.user_type == "admin":
         return None
     ids = {user.pk}
@@ -31,7 +35,7 @@ def owner_ids_visible_to(user) -> set[int] | None:
         created = Subadmin.objects.filter(user=user).values_list("created_by", flat=True).first()
     else:
         created = None
-    if created:
+    if created and not User.objects.filter(pk=int(created), user_type__in=("admin", "sub_admin")).exists():
         ids.add(int(created))
     return ids
 
