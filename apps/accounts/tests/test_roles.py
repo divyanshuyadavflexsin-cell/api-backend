@@ -284,3 +284,50 @@ def test_created_by_shows_the_name_of_a_staff_member_who_made_the_role(db):
     assert rows["dy role"]["guard_name"] == "Ann X"  # the admin's own name, from the user row
     found = [r["name"] for r in client.get("/api/v1/roles?keyword=Dee").json()["Roles"]]
     assert found == ["mine"]  # searching by the creator's name finds it too
+
+
+def test_only_an_admin_can_look_at_the_built_in_roles_and_only_when_asked(db):
+    admin_user = user()
+    builtin = Role.objects.create(
+        name="supplier", guard_name="", country_id=1, permission=json.dumps(perm(ADMIN_MODULES))
+    )
+    made = Role.objects.create(name="Mine", guard_name=str(admin_user.pk), country_id=1, permission=json.dumps(perm()))
+    admin = api(admin_user)
+
+    assert [r["name"] for r in admin.get("/api/v1/roles").json()["Roles"]] == ["Mine"]  # the choices never hold it
+    listed = admin.get("/api/v1/roles", {"system": 1}).json()["Roles"]
+    assert sorted(r["name"] for r in listed) == ["Mine", "supplier"]
+    system = next(r for r in listed if r["id"] == builtin.pk)
+    assert system["guard_name"] == "System" and system["editable"] is False and system["created_by"] is None
+    assert next(r for r in listed if r["id"] == made.pk)["editable"] is True
+    assert (
+        admin.get(f"/api/v1/roles/{builtin.pk}", {"system": 1}).json()["Roles"][0]["name"] == "supplier"
+    )  # opens to view
+    assert admin.get(f"/api/v1/roles/{builtin.pk}").json()["Roles"] == []
+    # it still cannot be changed or deleted, and a keyword search still works over it
+    body = {"name": "x", "permission": perm(ADMIN_MODULES)}
+    assert admin.post(f"/api/v1/role/update/{builtin.pk}", body, format="json").json()["status"] is False
+    assert admin.delete(f"/api/v1/role/delete/{builtin.pk}").json()["status"] is False
+    assert [r["name"] for r in admin.get("/api/v1/roles", {"system": 1, "keyword": "supp"}).json()["Roles"]] == [
+        "supplier"
+    ]
+    assert (
+        admin.get("/api/v1/roles", {"system": 1}, HTTP_COUNTRY_ID="2").json()["Roles"] == []
+    )  # the country still decides
+
+
+def test_vendors_staff_and_sub_admins_never_see_the_built_in_roles_or_other_peoples_roles(db):
+    Role.objects.create(name="supplier", guard_name="", country_id=1, permission=json.dumps(perm(ADMIN_MODULES)))
+    admin_role = Role.objects.create(name="Admins role", guard_name=str(user().pk), country_id=1, permission="[]")
+    vendor = vendor_with(**{"Role management": ["VIEW"]})
+    mine = Role.objects.create(
+        name="Vendor made", guard_name=str(vendor.pk), country_id=1, permission=json.dumps(perm())
+    )
+    sub = user("sub_admin", "sub@example.com", role=vendor.role)
+    for who in (vendor, sub):
+        seen = (
+            api(who).get("/api/v1/roles", {"system": 1}).json()["Roles"]
+        )  # asking for the system roles changes nothing
+        assert [r["name"] for r in seen] == (["Vendor made"] if who is vendor else [])
+    assert mine.pk and admin_role.pk
+    assert api(vendor).get(f"/api/v1/roles/{admin_role.pk}", {"system": 1}).json()["Roles"] == []

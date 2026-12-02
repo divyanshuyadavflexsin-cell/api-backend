@@ -15,10 +15,15 @@ from .role_services import owner_ids_visible_to
 SORTABLE = {"id", "name", "created_at", "updated_at"}
 
 
-def role_queryset(*, user, country_id: int) -> QuerySet:
-    qs = Role.objects.filter(country_id=country_id).exclude(guard_name="")
+def role_queryset(*, user, country_id: int, include_system: bool = False) -> QuerySet:
+    """The roles the user may see: their own (a staff member also their vendor's), and for an admin every role of the
+    country. `include_system` adds the built-in roles (no owner: "supplier", "user"...) for an ADMIN only, so they can
+    be looked at; they are never offered as a choice and nobody can change them."""
+    qs = Role.objects.filter(country_id=country_id)
     owners = owner_ids_visible_to(user)
-    return qs if owners is None else qs.filter(guard_name__in=[str(i) for i in owners])
+    if owners is None:  # an admin
+        return qs if include_system else qs.exclude(guard_name="")
+    return qs.exclude(guard_name="").filter(guard_name__in=[str(i) for i in owners])
 
 
 def _full(first, last) -> str:
@@ -45,8 +50,10 @@ def owner_ids_named(keyword: str) -> list[str]:
     return [str(i) for i in ids]
 
 
-def list_roles(*, user, country_id: int, params: ListParams, role_id: int | None = None) -> tuple[list[dict], int]:
-    qs = role_queryset(user=user, country_id=country_id)
+def list_roles(
+    *, user, country_id: int, params: ListParams, role_id: int | None = None, include_system: bool = False
+) -> tuple[list[dict], int]:
+    qs = role_queryset(user=user, country_id=country_id, include_system=include_system)
     if role_id:
         qs = qs.filter(pk=role_id)
     if params.keyword:
@@ -79,7 +86,7 @@ def _record(role: Role, owners: dict[str, str], user) -> dict:
     return {
         "id": role.pk,
         "name": role.name,
-        "guard_name": owners.get(role.guard_name, ""),
+        "guard_name": owners.get(role.guard_name, "") or ("" if role.guard_name else "System"),
         "created_by": int(role.guard_name) if role.guard_name.isdigit() else None,
         # May THIS user change or delete it? (An admin any role that has an owner; anyone else only their own.)
         "editable": bool(role.guard_name) and (user.user_type == "admin" or role.guard_name == str(user.pk)),

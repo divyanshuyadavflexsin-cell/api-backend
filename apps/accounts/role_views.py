@@ -30,6 +30,7 @@ class RoleListView(APIView):
             country_id=country_id_from(request),
             params=ListParams.from_request(request),
             role_id=wanted,
+            include_system=request.query_params.get("system") == "1",
         )
         return Response(
             {
