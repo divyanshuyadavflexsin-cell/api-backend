@@ -28,3 +28,13 @@ def test_urls_have_no_trailing_slash_like_the_laravel_api():
 def test_endpoints_are_private_by_default():
     perms = settings.REST_FRAMEWORK["DEFAULT_PERMISSION_CLASSES"]
     assert perms == ["apps.authn.permissions.PolicyPermission"]  # deny by default: a view must declare a policy
+
+
+def test_a_json_body_nested_thousands_of_levels_deep_is_a_400_not_a_500():
+    from rest_framework.test import APIClient
+
+    deep = "[" * 3000 + "]" * 3000
+    for url in ("/api/v1/verify_email", "/api/v1/user_login", "/api/v1/vendor-legal-name/verify"):
+        response = APIClient().post(url, data=deep, content_type="application/json")
+        assert response.status_code == 400, url
+        assert response.json() == {"status": False, "message": "The request is not valid.", "code": 400}

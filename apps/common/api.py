@@ -43,6 +43,8 @@ def exception_handler(exc, context):
         return fail(first_error(exc.detail))
     if isinstance(exc, exceptions.NotAuthenticated | exceptions.AuthenticationFailed):
         return Response({"message": "Unauthenticated."}, status=status.HTTP_401_UNAUTHORIZED)  # Laravel's 401 body
+    if isinstance(exc, RecursionError) and "decoding a JSON" in str(exc):
+        return fail("The request is not valid.", code=400, http_status=400)  # a body nested thousands of levels deep
     if isinstance(exc, RequestDataTooBig):
         return fail("The request is too large.", code=413, http_status=413)
     if isinstance(exc, exceptions.PermissionDenied):

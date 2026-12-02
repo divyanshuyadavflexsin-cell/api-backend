@@ -25,7 +25,6 @@ from datetime import datetime
 from datetime import timezone as tz
 from decimal import ROUND_HALF_UP, Decimal
 
-from django.core.mail import send_mail
 from django.db import transaction
 from django.utils import timezone
 
@@ -40,9 +39,8 @@ from apps.shopping import cart_services, checkout_services, promo_codes
 from apps.shopping.cart_payload import php_round
 from apps.shopping.identity import Owner
 from apps.shopping.models import Cart, CartItem
-from apps.vendors.models import Store
 
-from . import pickup_services, stock
+from . import order_mail, stock
 from .models import Order, OrderItem, OrderItemDetail
 
 log = logging.getLogger(__name__)
@@ -468,24 +466,13 @@ def _notify_rows(order: Order, lines, now) -> None:
 
 def _tell(order: Order, user: User, language: str) -> None:
     """The e-mails of a new order, after it is saved; a mail that cannot go never undoes the order."""
-    try:
-        if order.is_self_pickup == 1 and order.pickup_otp:
-            pickup = pickup_services.mine(user)
-            to = pickup.receiver_email if pickup and "@" in (pickup.receiver_email or "") else user.email
-            if to:
-                send_mail(
-                    f"Self pickup order {order.custom_order_id}",
-                    f"Your pickup code for order {order.custom_order_id} is {order.pickup_otp}. "
-                    "Show it at the store to collect your order.",
-                    None, [to], fail_silently=True,
-                )  # fmt: skip
-        store_ids = Product.objects.filter(orderitem__order=order).values_list("store_id", flat=True).distinct()
-        for email in (
-            Store.objects.filter(pk__in=store_ids)
-            .exclude(email__isnull=True)
-            .exclude(email="")
-            .values_list("email", flat=True)
-        ):
-            send_mail("New Products Ordered", "You have a new order on Pantheia.", None, [email], fail_silently=True)
-    except Exception:  # noqa: BLE001
-        log.exception("order e-mails failed for order %s", order.pk)
+    language_id = Language.objects.filter(language_code=language).values_list("pk", flat=True).first()
+    sends = []
+    if order.is_self_pickup == 1 and order.pickup_otp:
+        sends.append(lambda: order_mail.send_pickup_code(order, user, language, language_id))
+    sends.append(lambda: order_mail.send_to_stores(order))
+    for send in sends:  # the pickup mail failing must not stop the mails to the stores
+        try:
+            send()
+        except Exception:  # noqa: BLE001
+            log.exception("order e-mail failed for order %s", order.pk)

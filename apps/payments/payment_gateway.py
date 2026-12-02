@@ -44,6 +44,7 @@ class CardGateway(Protocol):
         trial_end: int,
         product_id: str,
     ) -> str: ...
+    def read_subscription(self, subscription_id: str) -> dict | None: ...
 
 
 class StripeGateway:
@@ -267,6 +268,27 @@ class StripeGateway:
         except stripe.StripeError as error:
             raise _refused(error) from None
         return subscription.id
+
+    def read_subscription(self, subscription_id: str) -> dict | None:
+        """{status, next_billing_ts} of a membership, or None when Stripe no longer has it.
+
+        The next charge is the end of the trial while it is trialing (a deferred first charge, or a skipped one), else
+        the end of the current period. Stripe moved that field from the subscription to its items between versions."""
+        try:
+            found = self.client.v1.subscriptions.retrieve(subscription_id)
+        except stripe.InvalidRequestError as error:
+            if getattr(error, "code", "") == "resource_missing":
+                return None
+            raise _refused(error) from None
+        except stripe.StripeError as error:
+            raise _refused(error) from None
+        if found.status == "trialing" and getattr(found, "trial_end", None):
+            next_ts = int(found.trial_end)
+        else:
+            first = (_dig(found, "items", "data") or [None])[0]
+            end = _dig(found, "current_period_end") or _dig(first, "current_period_end")
+            next_ts = int(end) if end else None
+        return {"status": found.status, "next_billing_ts": next_ts}
 
     def set_subscription_card(self, subscription_id: str, payment_method_id: str) -> None:
         try:

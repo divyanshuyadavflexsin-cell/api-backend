@@ -196,6 +196,8 @@ TWILIO_NUMBER = env("TWILIO_NUMBER", default="")
 
 # Public web address of the storefront: share links on the product page are built from it.
 APP_WEB_URL = env("APP_WEB_URL", default="https://pantheia.com")
+# Where a shopper skips or cancels a recurring order (the link in the reminder mail).
+RECURRING_MANAGE_URL = env("RECURRING_MANAGE_URL", default=f"{APP_WEB_URL.rstrip('/')}/order/membership-orders")
 
 # Stores further than this from the shopper are not offered (km). Laravel's constants.radius.value, kept as is.
 STOREFRONT_RADIUS_KM = env.int("STOREFRONT_RADIUS_KM", default=50000)
