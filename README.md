@@ -54,6 +54,7 @@ API docs (dev only): `/api/docs`. Schema: `/api/schema`.
 - URLs match Laravel exactly: `/api/v1/...`, **no trailing slash**.
 - Endpoints are **private by default** (`IsAuthenticated`). A public endpoint must say `AllowAny` explicitly.
 - Never return exception text to the client. Log it, return a generic message.
+- CORS is off until `CORS_ALLOWED_ORIGINS` lists the browser app's origin (`django-cors-headers`; Bearer token, no cookies, so no credentials).
 - Responses keep the Laravel envelope (`status`, `message`, `code`, ...).
 - Per app: `models`, `selectors` (reads), `services` (writes and business rules), `serializers`, thin `views`, `urls`, `tests`.
 - Settings: `dev` has a throwaway key, `test` is fixed, `prod` has no defaults and refuses to start without `SECRET_KEY` and `ALLOWED_HOSTS`.

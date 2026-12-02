@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import environ
+from corsheaders.defaults import default_headers
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
@@ -19,6 +20,7 @@ INSTALLED_APPS = [
     "django.contrib.contenttypes",
     "django.contrib.auth",
     "rest_framework",
+    "corsheaders",
     "drf_spectacular",
     "apps.common",
     "apps.authn",
@@ -111,9 +113,24 @@ AUTH_USER_MODEL = "accounts.User"
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    # Before CommonMiddleware and the policy gate: it answers the browser's preflight (OPTIONS) itself and adds the
+    # CORS headers to every later answer, the gate's 401 included.
+    "corsheaders.middleware.CorsMiddleware",
     "django.middleware.common.CommonMiddleware",
     "apps.authn.middleware.PolicyGateMiddleware",
 ]
+
+# CORS: which browser apps (other origins) may call the API. EMPTY by default = no cross-origin access. List the exact
+# origins (scheme + host + port, no path, no trailing slash) in .env, for example:
+# CORS_ALLOWED_ORIGINS=http://localhost:4200,https://pantheia.com
+# The API uses a Bearer token in a header, never a cookie, so credentials are not allowed across origins.
+CORS_ALLOWED_ORIGINS = env.list("CORS_ALLOWED_ORIGINS", default=[])
+CORS_ALLOW_CREDENTIALS = False
+CORS_URLS_REGEX = r"^/api/v1/.*$"
+CORS_ALLOW_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
+# The browser may send these next to the standard ones: the sign-up credential, the "correct your application" link, the
+# marketplace the page is showing (read by `country_id`).
+CORS_ALLOW_HEADERS = (*default_headers, "country-id", "x-onboarding-token", "x-profile-edit-token")
 
 # Only needed to render the API docs page (drf-spectacular's Swagger UI template).
 TEMPLATES = [
