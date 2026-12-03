@@ -354,3 +354,13 @@ class SeeMoreOptionsView(PublicStorefrontView):
                 "code": 200,
             }
         )
+
+
+class MostVisitedCategoryView(PublicStorefrontView):
+    """POST most_visited_category: the top-level categories of the header menu (first 11 of the country)."""
+
+    def post(self, request):
+        records = sel.most_visited_categories(country_id=country_id(request), language_id=language_id(request))
+        return Response({"status": True, "records": records, "code": 200})
+
+    get = post

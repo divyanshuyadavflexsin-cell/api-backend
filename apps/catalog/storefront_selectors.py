@@ -414,3 +414,25 @@ def store_names(store_ids: list[int], language_id: int) -> dict[int, str]:
         .order_by("-id")
         .values_list("store_id", "store_name")
     )
+
+
+MOST_VISITED_SHOWN = 11
+
+
+def most_visited_categories(*, country_id: int, language_id: int) -> list[dict]:
+    """`most_visited_category`: the first MOST_VISITED_SHOWN top-level categories of the country (header menu).
+
+    Despite its name Laravel never counted visits: it took any 11 top-level categories, in no fixed order, and ignored
+    the paging and search fields it read. Here the order is fixed (oldest first) so the menu does not shuffle."""
+    rows = (
+        CategoryDescription.objects.filter(
+            language_id=language_id,
+            category__country_id=country_id,
+            category__parent__isnull=True,
+            category__status=True,
+            category__is_deleted=False,
+        )
+        .select_related("category")
+        .order_by("category_id")[:MOST_VISITED_SHOWN]
+    )
+    return [{"id": r.category_id, "category_name": r.category_name, "parent_id": 0, "slug": r.slug} for r in rows]
