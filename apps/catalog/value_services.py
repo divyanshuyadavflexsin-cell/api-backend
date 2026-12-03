@@ -1,6 +1,7 @@
 """Changing attribute values (Laravel AddAttributeValue, UpdateAttributeValue, DeleteAttributeValue)."""
 
 from django.db import transaction
+from django.utils import timezone
 
 from apps.locations.models import Language
 
@@ -20,17 +21,25 @@ def create_value(
     from_language: str = "en",
     translator: Translator | None = None,
 ) -> AttributeValue:
+    now = timezone.now()
     value = AttributeValue.objects.create(
         attribute_id=attribute_id,
         product_id=product_id,
         country_id=country_id,
+        created_at=now,
+        updated_at=now,
         **(image or {"image_name": "", "dir_name": ""}),
     )
     languages = {lang.language_code: lang for lang in Language.objects.filter(language_code__in=LANGUAGES)}
     for code, text in _names(name, from_language, translator or get_translator()).items():
         if code in languages:
             AttributeValueDescription.objects.create(
-                attribute_id=attribute_id, attribute_value=value, language=languages[code], attribute_value_name=text
+                attribute_id=attribute_id,
+                attribute_value=value,
+                language=languages[code],
+                attribute_value_name=text,
+                created_at=now,
+                updated_at=now,
             )
     return value
 
@@ -56,6 +65,7 @@ def update_value(
     if value is None:
         return None
     value.attribute_id = attribute_id
+    value.updated_at = timezone.now()
     if set_product:
         value.product_id = product_id
     for column, new in (image or {}).items():

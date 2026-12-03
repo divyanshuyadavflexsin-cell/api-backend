@@ -4,8 +4,8 @@
 
 Laravel took any status for any user id, set role 137 on every change (wiping a role an admin had given), and tried to
 mail a decision that did not exist for "inactive" and "pending" (an undefined variable, after the change was saved).
-Here the status is one of the four known ones, the person must be a vendor of the country, the default role goes only
-to an approved vendor with none, and only an approval or a refusal sends a mail."""
+Here the status is one of the four known ones, the person must be a vendor of the country, the default role (the admin's
+"Vendor Administrator") goes only to an approved vendor with none, and only an approval or a refusal sends a mail."""
 
 import secrets
 
@@ -49,6 +49,22 @@ def _named(grouped: dict[str, list[str]], language: str) -> dict[str, list[str]]
     return {vendor_mail.SECTIONS.get(k, {}).get(language, "Other"): v for k, v in grouped.items()}
 
 
+def _default_role_id(vendor: User) -> int | None:
+    """The id of the "Vendor Administrator" role of the vendor's country, or None while an admin has not made one.
+
+    It is found by name among the roles an administrator made (a vendor or staff member cannot pass as one by naming
+    a role the same), so it survives a fresh database where the ids differ."""
+    admins = [str(pk) for pk in User.objects.filter(user_type="admin").values_list("pk", flat=True)]
+    role = (
+        Role.objects.filter(
+            name__iexact=settings.VENDOR_DEFAULT_ROLE_NAME, country_id=vendor.country_id, guard_name__in=admins
+        )
+        .order_by("pk")
+        .first()
+    )
+    return role.pk if role else None
+
+
 @transaction.atomic
 def set_status(*, actor, country_id: int, vendor_id, status, language: str = "en") -> tuple[User, str | None]:
     """Change the status of a vendor. Returns the vendor and the mail to send ("approved", "denied" or None)."""
@@ -60,9 +76,7 @@ def set_status(*, actor, country_id: int, vendor_id, status, language: str = "en
         return vendor, None  # nothing changes, so nobody is mailed again
     vendor.status, vendor.updated_at = status, timezone.now()
     if status == APPROVED and vendor.role is None:
-        default = settings.VENDOR_DEFAULT_ROLE_ID
-        if Role.objects.filter(pk=default).exists():
-            vendor.role = default
+        vendor.role = _default_role_id(vendor)
     vendor.save(update_fields=["status", "role", "updated_at"])
     if status not in CAN_SIGN_IN:
         sign_out(vendor)

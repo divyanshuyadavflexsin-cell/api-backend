@@ -8,6 +8,7 @@ ADMIN_MODULES: dict[str, tuple[str, ...]] = {
     "Role management": CRUD,
     "Product": CRUD,
     "Store": CRUD,
+    "Staff Member": CRUD,
     "Product Attribute": CRUD,
     "Promo Code": CRUD,
     "Subscriptions": CRUD,

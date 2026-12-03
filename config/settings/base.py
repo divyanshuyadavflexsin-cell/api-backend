@@ -98,7 +98,7 @@ HELP_CENTER_URL = env("HELP_CENTER_URL", default="https://pantheia.com/help-cent
 SUPPORT_EMAIL = env("SUPPORT_EMAIL", default="support@pantheia.com")
 # The role a vendor gets when it is approved and has none. Laravel set role 137 ("Vendors Role") on EVERY status change,
 # which also wiped a role an admin had given the vendor; now only an approved vendor with no role gets it.
-VENDOR_DEFAULT_ROLE_ID = env.int("VENDOR_DEFAULT_ROLE_ID", default=137)
+VENDOR_DEFAULT_ROLE_NAME = env("VENDOR_DEFAULT_ROLE_NAME", default="Vendor Administrator")
 
 # Cards are kept by Stripe. Laravel read the secret key from the `general_settings` table; here it is an environment
 # variable like every other secret. Without it the card endpoints answer "payments are not set up".

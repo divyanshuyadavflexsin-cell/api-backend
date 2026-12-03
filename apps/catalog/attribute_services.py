@@ -1,6 +1,7 @@
 """Changing attributes (Laravel AddAttribute, UpdateAttribute, DeleteAttribute). Business rules live here."""
 
 from django.db import transaction
+from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.locations.models import Language
@@ -38,11 +39,16 @@ def create_attribute(
     product_id: int | None = None,
     translator: Translator | None = None,
 ) -> Attribute:
-    attribute = Attribute.objects.create(type=type, country_id=country_id, product_id=product_id, created_by=user.pk)
+    now = timezone.now()
+    attribute = Attribute.objects.create(
+        type=type, country_id=country_id, product_id=product_id, created_by=user.pk, created_at=now, updated_at=now
+    )
     languages = {lang.language_code: lang for lang in Language.objects.filter(language_code__in=LANGUAGES)}
     for code, text in _names(name, from_language, translator or get_translator()).items():
         if code in languages:
-            AttributeDescription.objects.create(attribute=attribute, language=languages[code], attribute_name=text)
+            AttributeDescription.objects.create(
+                attribute=attribute, language=languages[code], attribute_name=text, created_at=now, updated_at=now
+            )
     return attribute
 
 
@@ -61,6 +67,7 @@ def update_attribute(
     if attribute is None:
         return None
     attribute.type, attribute.created_by, attribute.country_id = type, user.pk, country_id
+    attribute.updated_at = timezone.now()
     attribute.save(update_fields=["type", "created_by", "country", "updated_at"])
     for code, text in _names(name, from_language, translator or get_translator()).items():
         AttributeDescription.objects.filter(attribute=attribute, language__language_code=code).update(

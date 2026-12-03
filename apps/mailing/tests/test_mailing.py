@@ -87,7 +87,8 @@ def test_each_action_needs_its_permission_and_placeholders_are_listed():
     viewer = person(email="v@example.com", actions=["VIEW"])
     MailPlaceholder.objects.create(title="First Name", placeholder="[first_name]", created_at="2026-01-01T00:00:00Z")
     assert api(viewer).get(URL + "mail-templates").status_code == 200
-    assert api(viewer).get(URL + "mail-placeholders").json()["data"][0]["placeholder"] == "[first_name]"
+    listed = api(viewer).get(URL + "mail-placeholders").json()["data"]
+    assert "[first_name]" in [p["placeholder"] for p in listed]
     assert api(viewer).post(URL + "mail-templates", template(), format="json").status_code == 403
     assert api(viewer).put(URL + "mail-templates/1", {}, format="json").status_code == 403
     assert api(viewer).delete(URL + "mail-templates/1").status_code == 403
@@ -171,3 +172,29 @@ def test_a_big_send_is_refused_and_a_failing_mail_server_is_reported(settings, m
     monkeypatch.setattr("django.core.mail.message.EmailMessage.send", broken)
     failed = api(admin).post(URL + "send-custom-mail", base, format="json").json()
     assert failed == {"status": False, "message": "The mail could not be sent. Please try again later.", "code": 200}
+
+
+def test_the_seed_command_fills_an_empty_list_with_every_field_the_send_fills_in_and_is_safe_to_run_again():
+    from django.core.management import call_command
+
+    from apps.mailing.send_services import _values
+
+    user = User.objects.create(first_name="A", last_name="B", email="a@example.com", user_type="vendor", status=2)
+    MailPlaceholder.objects.all().delete()
+    call_command("seed_mail_placeholders")
+    offered = {p.placeholder: p.title for p in MailPlaceholder.objects.all()}
+    assert set(offered) == set(_values(user))  # the list offers exactly what a sent mail replaces
+    assert offered["[business_name]"] == "Company Name"
+    assert offered["[mobile]"] == "Company Contact Information"
+    assert list(MailPlaceholder.objects.order_by("title").values_list("title", flat=True)) == [
+        "Company Contact Information",
+        "Company Name",
+        "Email",
+        "First Name",
+        "Last Name",
+        "Store Name",
+    ]
+    MailPlaceholder.objects.filter(placeholder="[email]").update(title="E-mail address")
+    call_command("seed_mail_placeholders")  # nothing is added twice and a changed title is kept
+    assert MailPlaceholder.objects.count() == 6
+    assert MailPlaceholder.objects.get(placeholder="[email]").title == "E-mail address"

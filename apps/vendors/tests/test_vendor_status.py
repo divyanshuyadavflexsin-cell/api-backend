@@ -20,7 +20,6 @@ def world(db):
     Country.objects.create(id=1, name="India")
     Country.objects.create(id=2, name="Panama")
     Language.objects.create(id=1, language_name="English", language_code="en", sort_order=1)
-    Role.objects.create(id=137, name="Vendors Role", guard_name="1", country_id=1, permission="[]")
 
 
 def make(user_type, email, role=None, country=1, first="A", status=1):
@@ -52,6 +51,10 @@ def vendor(email="v@example.com", first="Vera", status=1, country=1, role=None):
     return make("vendor", email, first=first, status=status, country=country, role=role)
 
 
+def vendor_administrator(owner, country=1, name="Vendor Administrator"):
+    return Role.objects.create(name=name, guard_name=str(owner.pk), country_id=country, permission="[]")
+
+
 def post(client, path, **body):
     return client.post(URL + path, body, format="json").json()
 
@@ -75,6 +78,7 @@ def test_only_an_admin_or_sub_admin_sees_the_vendors_and_the_list_filters_by_sta
 
 def test_approving_gives_the_default_role_only_to_a_vendor_without_one_and_sends_a_mail(mailoutbox):
     admin = make("admin", "admin@example.com")
+    default = vendor_administrator(admin)
     fresh = vendor("a@example.com", first="Fresh", status=1)
     own_role = Role.objects.create(name="Own", guard_name="1", country_id=1, permission="[]")
     chosen = vendor("b@example.com", first="Chosen", status=1, role=own_role.pk)  # an admin gave this vendor a role
@@ -86,8 +90,11 @@ def test_approving_gives_the_default_role_only_to_a_vendor_without_one_and_sends
     post(api(admin), "admin/vendor/updateStatus", id=chosen.pk, status=2)
     fresh.refresh_from_db()
     chosen.refresh_from_db()
-    assert (fresh.status, fresh.role) == (2, 137)
-    assert (chosen.status, chosen.role) == (2, own_role.pk)  # Laravel set 137 here and lost the admin's choice
+    assert (fresh.status, fresh.role) == (2, default.pk)
+    assert (chosen.status, chosen.role) == (
+        2,
+        own_role.pk,
+    )  # Laravel set one role on everybody and lost the admin's choice
     assert [m.to for m in mailoutbox] == [["a@example.com"], ["b@example.com"]]
     assert "approved" in mailoutbox[0].subject
     # saying it again changes nothing and mails nobody
@@ -238,3 +245,27 @@ def test_comments_are_added_listed_and_their_status_changed_only_for_the_vendors
     assert post(client, "admin/comments/update-status", id=foreign.pk, status="1")["message"] == "Comment not found."
     assert client.get(URL + "admin/comments", {"user_id": other_country.pk}).json()["message"] == "Vendor not found!"
     assert api(make("vendor", "nope@example.com")).get(URL + "admin/comments", {"user_id": v.pk}).status_code == 403
+
+
+def test_the_default_role_is_the_admins_vendor_administrator_of_the_vendors_country(mailoutbox):
+    admin = make("admin", "admin@example.com")
+    other = make("vendor", "boss@example.com", role=None)
+    vendor_administrator(other)  # a vendor naming a role the same is not the admin's role
+    india, panama = vendor("in@example.com", country=1), vendor("pa@example.com", country=2)
+    for v in (india, panama):
+        post(api(admin, v.country_id), "admin/vendor/updateStatus", id=v.pk, status=2)
+        v.refresh_from_db()
+        assert (v.status, v.role) == (2, None)  # no admin-made role yet: the approval still goes through
+    mine_in, mine_pa = vendor_administrator(admin, 1), vendor_administrator(admin, 2, "vendor administrator")
+    for v, role in (
+        (vendor("in2@example.com", country=1), mine_in),
+        (vendor("pa2@example.com", country=2), mine_pa),
+    ):
+        post(api(admin, v.country_id), "admin/vendor/updateStatus", id=v.pk, status=2)
+        v.refresh_from_db()
+        assert v.role == role.pk
+    # vendors approved before the role existed are left as they are, and approving again does not change them
+    post(api(admin), "admin/vendor/updateStatus", id=india.pk, status=2)
+    india.refresh_from_db()
+    assert india.role is None
+    assert len(mailoutbox) == 4

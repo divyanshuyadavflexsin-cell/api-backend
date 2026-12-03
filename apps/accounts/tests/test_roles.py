@@ -363,3 +363,16 @@ def test_someone_an_admin_added_does_not_inherit_the_admins_roles(db):
             client.delete(f"/api/v1/role/delete/{taken.pk}").json()["message"] == "Role not found."
         )  # no hint it exists
     assert len(api(admin).get("/api/v1/roles").json()["Roles"]) == 3 + 2  # the admin still sees all, and what they made
+
+
+def test_an_admin_can_give_a_role_the_staff_member_permission_and_it_is_kept_in_the_old_order(db):
+    assert list(ADMIN_MODULES)[:4] == ["Role management", "Product", "Store", "Staff Member"]
+    admin = api(user())
+    body = {
+        "name": "Vendor Administrator",
+        "permission": json.dumps(perm(ADMIN_MODULES, **{"Staff Member": ["ADD", "VIEW"]})),
+    }
+    assert admin.post("/api/v1/role/create", body, format="json").json()["status"] is True
+    saved = Role.objects.get(name="Vendor Administrator")
+    staff = next(m for m in json.loads(saved.permission) if m["name"] == "Staff Member")
+    assert [a["name"] for a in staff["permission"] if a["is_checked"]] == ["ADD", "VIEW"]

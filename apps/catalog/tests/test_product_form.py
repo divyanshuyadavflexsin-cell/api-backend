@@ -212,8 +212,17 @@ def test_category_attributes_for_a_new_and_an_existing_product(shop, world):
     own = client.post(
         "/api/v1/category/attributes", {"category_id": shop["category"].pk, "product_id": p.pk}, format="json"
     ).json()
-    assert [v["attribute_value_name"] for v in own["records"][0]["attribute_values"]] == ["Red"]
+    # every value it can take is offered, the product's own choice is marked
+    assert [v["attribute_value_name"] for v in own["records"][0]["attribute_values"]] == ["Red", "Blue"]
     assert own["records"][0]["selected"] == [shop["values"][0].pk] and own["dropdown"] == []
+
+    # an attribute connected to the category AFTER the product was made shows up on the product too
+    CategoryAttribute.objects.create(category=shop["category"], attribute=other)
+    later = client.post(
+        "/api/v1/category/attributes", {"category_id": shop["category"].pk, "product_id": p.pk}, format="json"
+    ).json()
+    assert [r["attribute_name"] for r in later["records"]] == ["Color", "Size"]
+    assert later["records"][1]["selected"] == []
     assert (
         client.post("/api/v1/category/attributes", {"category_id": 999}, format="json").json()["message"]
         == "Category not found"

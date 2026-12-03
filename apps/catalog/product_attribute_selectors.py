@@ -37,8 +37,11 @@ def _names(model, column: str, key: str, ids: set[int], language_id: int) -> dic
 def attributes_for_category(*, category_id: int, language_id: int, product_id: int | None = None) -> dict | None:
     """The category with its attributes and their values, or None when the category does not exist.
 
-    With a product: only the attributes (and values) the product already has. Without: the category's own
-    attributes plus the ones already used by its products, and in `dropdown` every other attribute of the country.
+    With a product: the attributes the product already has plus the category's own (so one connected to the category
+    later shows up too), each with every value it can take (the product's own and the shared ones) and the product's
+    choices marked `selected`. Laravel showed only what the product already had, so an attribute added to the category
+    afterwards could never be picked on an existing product. Without a product: the category's own attributes plus the
+    ones already used by its products, and in `dropdown` every other attribute of the country.
     """
     category = Category.objects.filter(pk=category_id, is_deleted=False).first()
     if category is None:
@@ -49,7 +52,8 @@ def attributes_for_category(*, category_id: int, language_id: int, product_id: i
             "attribute_id", "attribute_value_id"
         ):
             assigned.setdefault(attribute_id, set()).add(value_id)
-        attribute_ids = list(assigned)
+        own = CategoryAttribute.objects.filter(category=category).values_list("attribute_id", flat=True)
+        attribute_ids = list(assigned) + [a for a in own if a not in assigned]
     else:
         assigned = {}
         own = CategoryAttribute.objects.filter(category=category).values_list("attribute_id", flat=True)
@@ -60,7 +64,7 @@ def attributes_for_category(*, category_id: int, language_id: int, product_id: i
         ).values_list("attribute_id", flat=True)
         attribute_ids = sorted(set(own) | set(used))
 
-    records = _build(attribute_ids, language_id, assigned)
+    records = _build(attribute_ids, language_id, assigned, product_id=product_id)
     # an attribute already shown under the same name is not offered twice (global attributes win)
     records = _unique_by_name(records)
     dropdown = []
@@ -83,7 +87,9 @@ def attributes_for_category(*, category_id: int, language_id: int, product_id: i
     }
 
 
-def _build(attribute_ids: list[int], language_id: int, assigned: dict[int, set[int]]) -> list[dict]:
+def _build(
+    attribute_ids: list[int], language_id: int, assigned: dict[int, set[int]], *, product_id: int | None = None
+) -> list[dict]:
     if not attribute_ids:
         return []
     attributes = {
@@ -91,12 +97,14 @@ def _build(attribute_ids: list[int], language_id: int, assigned: dict[int, set[i
     }
     names = _names(AttributeDescription, "attribute_name", "attribute_id", set(attributes), language_id)
     values = AttributeValue.objects.filter(attribute_id__in=attributes, is_deleted=False).order_by("id")
+    if product_id:  # a value made for another product is not offered here
+        values = values.filter(Q(product__isnull=True) | Q(product_id=product_id))
     value_names = _names(
         AttributeValueDescription, "attribute_value_name", "attribute_value_id", {v.pk for v in values}, language_id
     )
     by_attribute: dict[int, list[AttributeValue]] = {}
     for v in values:
-        wanted = assigned.get(v.attribute_id)
+        wanted = None if product_id else assigned.get(v.attribute_id)
         if v.pk in value_names and (wanted is None or v.pk in wanted):
             by_attribute.setdefault(v.attribute_id, []).append(v)
 
