@@ -201,3 +201,53 @@ ES.update(
         "Please upload your identity documents.": "Sube tus documentos de identidad.",
     }
 )
+
+
+# ---- storefront Phase 5: store follow, reviews, memberships, notifications ----
+FIELD_ES.update(
+    {
+        "store id": "id de tienda", "title": "título", "description": "descripción", "rating": "calificación",
+        "username": "nombre de usuario", "order item id": "id del artículo del pedido",
+        "recurrence id": "id de recurrencia", "payment method": "método de pago", "is deleted": "eliminado",
+        "notification id": "id de notificación",
+    }
+)  # fmt: skip
+ES.update(
+    {
+        "Store followed successfully": "Tienda seguida con éxito",
+        "Store unfollowed successfully": "Dejaste de seguir la tienda",
+        "Store not found": "Tienda no encontrada",
+        "You follow the maximum number of stores.": "Sigues el número máximo de tiendas.",
+        "The store id must be an integer.": "El id de tienda debe ser un número entero.",
+        "The product id must be an integer.": "El id de producto debe ser un número entero.",
+        "The order item id must be an integer.": "El id del artículo del pedido debe ser un número entero.",
+        "The recurrence id must be an integer.": "El id de recurrencia debe ser un número entero.",
+        "User did not purchase this product": "El usuario no compró este producto",
+        "Product not found": "Producto no encontrado",
+        "Review not found.": "Reseña no encontrada.",
+        "Review has been added successfully.": "La reseña se agregó con éxito.",
+        "Review has been updated successfully.": "La reseña se actualizó con éxito.",
+        "The rating must be a whole number from 1 to 5.": "La calificación debe ser un número entero del 1 al 5.",
+        "The title may not be greater than 255 characters.": "El título no debe superar 255 caracteres.",
+        "The description may not be greater than 5000 characters.": "La descripción no debe superar 5000 caracteres.",
+        "The username may not be greater than 100 characters.": "El nombre de usuario no debe superar 100 caracteres.",
+        "The photo or video links are not valid.": "Los enlaces de fotos o videos no son válidos.",
+        "The feature ratings are not valid.": "Las calificaciones de características no son válidas.",
+        "Recurring order not found.": "Pedido recurrente no encontrado.",
+        "This recurring order is already cancelled.": "Este pedido recurrente ya está cancelado.",
+        "Daily recurring orders cannot be skipped.": "Los pedidos recurrentes diarios no se pueden omitir.",
+        "Next order date is not available.": "La fecha del próximo pedido no está disponible.",
+        "Next order is already skipped.": "El próximo pedido ya está omitido.",
+        "Next order skipped successfully.": "El próximo pedido se omitió con éxito.",
+        "Recurring order cancelled successfully.": "El pedido recurrente se canceló con éxito.",
+        "No active membership subscription found for this item.": "No se encontró una suscripción activa para este artículo.",
+        "Invalid recurrence.": "Recurrencia no válida.",
+        "The quantity must be between 1 and 1000.": "La cantidad debe estar entre 1 y 1000.",
+        "The quantity must be at least 1.": "La cantidad debe ser al menos 1.",
+        "Membership subscription updated successfully.": "La suscripción de membresía se actualizó con éxito.",
+        "Notification not found": "Notificación no encontrada",
+        "Notification deleted Successfully": "Notificación eliminada con éxito",
+        "Notifications updated Successfully": "Notificaciones actualizadas con éxito",
+        "Get record successfully": "Registro obtenido con éxito",
+    }
+)  # fmt: skip

@@ -2,6 +2,7 @@ import pytest
 from django.core.cache import cache
 
 from apps.locations.models import Country, Language
+from apps.shopping.tests.conftest import seller, shop  # noqa: F401  (fixtures shared with the shopping tests)
 
 
 @pytest.fixture(autouse=True)

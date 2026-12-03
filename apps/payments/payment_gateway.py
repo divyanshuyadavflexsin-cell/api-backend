@@ -45,6 +45,19 @@ class CardGateway(Protocol):
         product_id: str,
     ) -> str: ...
     def read_subscription(self, subscription_id: str) -> dict | None: ...
+    def delay_subscription(self, subscription_id: str, next_ts: int) -> None: ...
+    def cancel_subscription(self, subscription_id: str) -> None: ...
+    def change_membership(
+        self,
+        subscription_id: str,
+        *,
+        payment_method_id: str,
+        interval: str,
+        count: int,
+        nickname: str,
+        old_quantity: int,
+        new_quantity: int,
+    ) -> dict | None: ...
 
 
 class StripeGateway:
@@ -282,12 +295,7 @@ class StripeGateway:
             raise _refused(error) from None
         except stripe.StripeError as error:
             raise _refused(error) from None
-        if found.status == "trialing" and getattr(found, "trial_end", None):
-            next_ts = int(found.trial_end)
-        else:
-            first = (_dig(found, "items", "data") or [None])[0]
-            end = _dig(found, "current_period_end") or _dig(first, "current_period_end")
-            next_ts = int(end) if end else None
+        next_ts = _next_billing_ts(found)
         return {"status": found.status, "next_billing_ts": next_ts}
 
     def set_subscription_card(self, subscription_id: str, payment_method_id: str) -> None:
@@ -295,6 +303,78 @@ class StripeGateway:
             self.client.v1.subscriptions.update(subscription_id, params={"default_payment_method": payment_method_id})
         except stripe.StripeError as error:
             raise _refused(error) from None
+
+    # ---- the shopper manages a membership (Phase 5) ----
+
+    def delay_subscription(self, subscription_id: str, next_ts: int) -> None:
+        """Moves the next charge to `next_ts` (a skipped cycle). Nothing is charged or credited for the change."""
+        try:
+            self.client.v1.subscriptions.update(
+                subscription_id, params={"trial_end": next_ts, "proration_behavior": "none"}
+            )
+        except stripe.StripeError as error:
+            raise _refused(error) from None
+
+    def cancel_subscription(self, subscription_id: str) -> None:
+        try:
+            self.client.v1.subscriptions.cancel(subscription_id)
+        except stripe.StripeError as error:
+            raise _refused(error) from None
+
+    def change_membership(
+        self, subscription_id: str, *, payment_method_id: str, interval: str, count: int, nickname: str,
+        old_quantity: int, new_quantity: int,
+    ) -> dict | None:  # fmt: skip
+        """Gives a membership a new cycle, quantity and card. The next charge stays on the date already shown (the new
+        cycle applies after it). Returns {status, next_billing_ts} of the membership as it was, or None when Stripe
+        no longer has it or it is closed."""
+        try:
+            found = self.client.v1.subscriptions.retrieve(subscription_id)
+            if found.status in ("canceled", "incomplete_expired"):
+                return None
+            item = found.items.data[0]
+            unit = item.price.unit_amount
+            if new_quantity != old_quantity:  # the renewal amount was set for the old quantity: rescale it per unit
+                unit = max(MIN_CENTS, round(unit / max(1, old_quantity) * new_quantity))
+            product = item.price.product
+            price = self.client.v1.prices.create(
+                params={
+                    "unit_amount": unit,
+                    "currency": item.price.currency,
+                    "recurring": {"interval": interval, "interval_count": count},
+                    "product": product if isinstance(product, str) else product.id,
+                    "nickname": nickname,
+                }
+            )
+            next_ts = _next_billing_ts(found)
+            params: dict = {
+                "default_payment_method": payment_method_id,
+                "items": [{"id": item.id, "price": price.id}],
+                "proration_behavior": "none",
+            }
+            if next_ts and next_ts > int(datetime.now(tz=timezone.utc).timestamp()):
+                params["trial_end"] = next_ts  # changing the cycle would otherwise restart it and charge now
+            self.client.v1.subscriptions.update(subscription_id, params=params)
+        except stripe.InvalidRequestError as error:
+            if getattr(error, "code", "") == "resource_missing":
+                return None
+            raise _refused(error) from None
+        except stripe.StripeError as error:
+            raise _refused(error) from None
+        return {"status": found.status, "next_billing_ts": next_ts}
+
+
+MIN_CENTS = 50  # the smallest amount Stripe charges
+
+
+def _next_billing_ts(found) -> int | None:
+    """The next charge: the end of the trial while it is trialing (a deferred first charge, or a skipped one), else
+    the end of the current period. Stripe moved that field from the subscription to its items between versions."""
+    if found.status == "trialing" and getattr(found, "trial_end", None):
+        return int(found.trial_end)
+    first = (_dig(found, "items", "data") or [None])[0]
+    end = _dig(found, "current_period_end") or _dig(first, "current_period_end")
+    return int(end) if end else None
 
 
 def _intent_view(i) -> dict:

@@ -1,7 +1,7 @@
 from django.urls import path
 
 from . import address_views
-from .reference_views import AccountTypeListView, BankListView, CountryListView, StateListView
+from .reference_views import AccountTypeListView, BankListView, CountryListView, PanamaProvinceView, StateListView
 
 urlpatterns = [
     path("address/list", address_views.AddressListView.as_view()),
@@ -14,4 +14,5 @@ urlpatterns = [
     path("state_by_country/list", StateListView.as_view()),
     path("account/type/list", AccountTypeListView.as_view()),
     path("bank/list", BankListView.as_view()),
+    path("panama_province", PanamaProvinceView.as_view()),
 ]

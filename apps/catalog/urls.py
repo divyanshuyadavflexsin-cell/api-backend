@@ -1,7 +1,7 @@
 from django.urls import path
 
 from . import attribute_views as views
-from . import category_views, menu_views, product_views, storefront_views, value_views
+from . import category_views, menu_views, product_views, review_views, storefront_views, value_views
 
 urlpatterns = [
     path("product/attribute/list", views.AttributeListView.as_view()),
@@ -49,4 +49,7 @@ urlpatterns = [
     path("product/search-list", storefront_views.SearchListView.as_view()),
     path("see_moreproduct/<str:slug>", storefront_views.SeeMoreProductView.as_view()),
     path("see_more_options", storefront_views.SeeMoreOptionsView.as_view()),
+    # Storefront: the shopper's own product reviews (Phase 5)
+    path("get/user_review/<int:product_id>", review_views.UserProductReviewView.as_view()),
+    path("product/review/add", review_views.AddProductReviewView.as_view()),
 ]
