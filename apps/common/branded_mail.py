@@ -7,6 +7,7 @@ A mail is sent with its plain text as well as the HTML, so a mail program that s
 Anything that comes from a person or the database is escaped before it goes into the HTML."""
 
 from datetime import date
+from email.mime.image import MIMEImage
 from html import escape
 
 from django.conf import settings
@@ -214,8 +215,18 @@ def send(
     body_html: str,
     notice: str | None = None,
     fail_silently: bool = False,
+    inline_images: dict[str, bytes] | None = None,
 ) -> None:
-    """Sends the mail with `text` as the plain version and the branded HTML as the one people see."""
+    """Sends the mail with `text` as the plain version and the branded HTML as the one people see.
+
+    `inline_images` are PNG pictures shown inside the mail: the HTML points at one with `src="cid:<name>"`."""
     message = EmailMultiAlternatives(subject, text, settings.DEFAULT_FROM_EMAIL, [to])
     message.attach_alternative(render(subject, language, body_html, notice=notice), "text/html")
+    if inline_images:
+        message.mixed_subtype = "related"  # the pictures belong to the HTML part
+        for name, data in inline_images.items():
+            picture = MIMEImage(data, _subtype="png")
+            picture.add_header("Content-ID", f"<{name}>")
+            picture.add_header("Content-Disposition", "inline", filename=f"{name}.png")
+            message.attach(picture)
     message.send(fail_silently=fail_silently)

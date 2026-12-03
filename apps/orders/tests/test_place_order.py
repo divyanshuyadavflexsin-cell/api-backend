@@ -515,3 +515,34 @@ def _deliver(user, product):
     from apps.orders.tests.test_customer_orders import place
 
     place(user, product, status="delivered")
+
+
+def test_the_pickup_mail_is_branded_with_the_code_a_qr_picture_and_the_order(
+    world, seller, shop, django_capture_on_commit_callbacks
+):
+    product = make_product(world, seller, shop)
+    me = shopper()
+    client = fill(me, product, 2)
+    with django_capture_on_commit_callbacks(execute=True):
+        body = pay(client, is_self_pickup=1)
+    message = next(m for m in mail.outbox if m.to == [me.email])
+    assert message.subject.startswith("Your pickup OTP for order ")
+    html = message.alternatives[0][0]
+    assert body["pickup_otp"] in html and 'src="cid:pickup-otp-qr"' in html and "Blue Shirt" in html
+    assert "Total paid" in html and "Pantheia" in html
+    pictures = [part for part in message.attachments if part.get_content_type() == "image/png"]
+    assert len(pictures) == 1 and pictures[0]["Content-ID"] == "<pickup-otp-qr>"
+    assert pictures[0].get_payload(decode=True).startswith(b"\x89PNG")
+
+
+def test_each_store_gets_one_branded_new_products_mail(world, seller, shop, django_capture_on_commit_callbacks):
+    shop.email = "shop@example.com"
+    shop.save()
+    product = make_product(world, seller, shop)
+    me = shopper()
+    client = fill(me, product, 1)
+    with django_capture_on_commit_callbacks(execute=True):
+        pay(client, is_self_pickup=1)
+    sent = [m for m in mail.outbox if m.to == ["shop@example.com"]]
+    assert len(sent) == 1 and sent[0].subject == "New Products Ordered"
+    assert "1 new product" in sent[0].alternatives[0][0] and "Pantheia" in sent[0].alternatives[0][0]

@@ -33,10 +33,14 @@ class SmsGateway(Protocol):
 
 
 class ConsoleSmsGateway:
-    """Development default: writes the message to the log (number masked) instead of sending it."""
+    """The default while no SMS provider is set up: writes the message to the log (number masked), sends nothing.
+
+    It reports the message as NOT delivered, so a code that has to reach a person (the phone proof) goes to their
+    e-mail address instead (SMTP) and the answer says "sent to your email", not "sent to your mobile number"."""
 
     def send(self, to: str, body: str) -> None:
         logger.info("SMS (console gateway) to ***%s: %s", to[-4:], body)
+        raise SmsError("no SMS provider is configured")
 
 
 class TwilioSmsGateway:

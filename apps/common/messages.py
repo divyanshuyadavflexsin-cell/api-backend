@@ -170,6 +170,8 @@ ES.update(
         "This order can no longer be cancelled.": "Este pedido ya no se puede cancelar.",
         "The time to cancel this order has passed.": "Ya pasó el plazo para cancelar este pedido.",
         "Order has been cancelled successfully.": "El pedido se canceló con éxito.",
+        "No Order Found.": "No se encontró el pedido.",
+        "Invoice has been created successfully.": "La factura se creó con éxito.",
     }
 )
 FIELD_ES.update(

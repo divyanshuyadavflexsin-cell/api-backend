@@ -103,6 +103,13 @@ class FakeGateway:
     def refund_payment(self, payment_intent_id):
         self.refunds.append(payment_intent_id)
 
+    subscriptions: dict[str, dict | None] = {}  # id -> {status, next_billing_ts}; None = gone from the provider
+
+    def read_subscription(self, subscription_id):
+        if subscription_id == "boom":
+            raise GatewayError("The payment service is not available. Please try again later.")
+        return self.subscriptions.get(subscription_id)
+
     def start_membership(self, **kwargs):
         if self.fail_membership:
             raise GatewayError("The payment service is not available. Please try again later.")

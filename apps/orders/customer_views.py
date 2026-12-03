@@ -11,6 +11,7 @@ from apps.common.storefront import country_id, language_id, positive_int, value
 
 from . import customer_orders as reads
 from . import customer_services as writes
+from . import invoice
 
 PAGE_SIZES = 100
 
@@ -90,6 +91,24 @@ class OrderDetailView(_Mine):
 
     def get(self, request, order_id: str):
         return Response(reads.order_detail(request.user, order_id, language_id=language_id(request)))
+
+
+class InvoiceView(_Mine):
+    """GET order/invoice/<custom order id>: a PDF of the shopper's own order; answers with its link."""
+
+    def get(self, request, order_id: str):
+        language = self.language(request)
+        link = invoice.create(request.user, order_id, language=language, language_id=language_id(request))
+        if link is None:
+            return fail(say("No Order Found.", language))
+        return Response(
+            {
+                "status": True,
+                "invoice_url": link,
+                "message": say("Invoice has been created successfully.", language),
+                "code": 200,
+            }
+        )
 
 
 class ReOrderProductsView(_Mine):

@@ -206,3 +206,35 @@ def test_re_order_lists_each_delivered_product_once(world, seller, shop):
     body = call(signed_in(me), "get", "re-order/products").json()
     assert body["status"] is True and [p["product_name"] for p in body["data"]] == ["Blue Shirt"]
     assert body["total_counts"] == 1  # products, not items
+
+
+def test_invoice_is_a_pdf_of_the_shoppers_own_order_only(world, seller, shop, settings, tmp_path):
+    settings.UPLOAD_ROOT = tmp_path
+    me, other = make_user("a@example.com"), make_user("b@example.com")
+    mine, _ = place(me, make_product(world, seller, shop))
+    theirs, _ = place(other, make_product(world, seller, shop, name="Other"))
+    body = call(signed_in(me), "get", f"order/invoice/{mine.custom_order_id}").json()
+    assert body["status"] is True and body["message"] == "Invoice has been created successfully."
+    assert body["invoice_url"].endswith(".pdf") and "/invoices/invoice-" in body["invoice_url"]
+    (pdf,) = list((tmp_path / "invoices").glob("*.pdf"))
+    assert pdf.read_bytes().startswith(b"%PDF-")
+    again = call(signed_in(me), "get", f"order/invoice/{mine.custom_order_id}").json()
+    assert again["invoice_url"] != body["invoice_url"] and len(list((tmp_path / "invoices").glob("*.pdf"))) == 1
+    for who in (theirs.custom_order_id, "NOPE"):  # somebody else's order answers like an unknown one
+        assert call(signed_in(me), "get", f"order/invoice/{who}").json() == {
+            "status": False,
+            "message": "No Order Found.",
+            "code": 200,
+        }
+    assert call(APIClient(), "get", f"order/invoice/{mine.custom_order_id}").status_code == 401
+
+
+def test_invoice_speaks_spanish_when_asked(world, seller, shop, settings, tmp_path):
+    settings.UPLOAD_ROOT = tmp_path
+    me = make_user()
+    made, _ = place(me, make_product(world, seller, shop))
+    body = call(signed_in(me), "get", f"order/invoice/{made.custom_order_id}", {"language_code": "es"}).json()
+    assert body["message"] == "La factura se creó con éxito."
+    assert call(signed_in(me), "get", "order/invoice/NOPE", {"language_code": "es"}).json()["message"] == (
+        "No se encontró el pedido."
+    )

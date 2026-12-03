@@ -1,0 +1,24 @@
+# Pantheia scheduled jobs (Laravel: app/Console/Kernel.php `schedule()`).
+#
+# Install on the API server as the user that runs the API (NOT root):   crontab -e   and paste the lines below,
+# after changing APP and PY. Times are the server's clock; the Laravel times were the same (daily = 00:00).
+# Output is appended to one log file; a job that is still running when the next one starts is skipped by itself
+# (a database lock), so a slow run never doubles up.
+#
+#   APP = the folder that holds manage.py        PY = the python of the virtualenv
+#
+APP=/home/pantheia/api_pantheia
+PY=/home/pantheia/api_pantheia/.venv/bin/python
+LOG=/var/log/pantheia/jobs.log
+DJANGO_SETTINGS_MODULE=config.settings.prod
+
+# every hour: customers whose self pick-up item just became ready
+0 * * * *   cd $APP && $PY manage.py package_pickup_ready          >> $LOG 2>&1
+# every day at 00:00 (the same as Laravel `daily()`)
+0 0 * * *   cd $APP && $PY manage.py delete_older_notifications    >> $LOG 2>&1
+5 0 * * *   cd $APP && $PY manage.py package_pickup_waiting        >> $LOG 2>&1
+10 0 * * *  cd $APP && $PY manage.py package_pickup_expiry         >> $LOG 2>&1
+15 0 * * *  cd $APP && $PY manage.py min_threshold_reached         >> $LOG 2>&1
+20 0 * * *  cd $APP && $PY manage.py notify_announcements          >> $LOG 2>&1
+# every day at 09:00: sync the next billing dates and mail the 5-day reminders of recurring orders
+0 9 * * *   cd $APP && $PY manage.py recurring_order_reminder      >> $LOG 2>&1

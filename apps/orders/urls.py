@@ -18,6 +18,7 @@ urlpatterns = [
     path("my-orders", shopper.MyOrdersView.as_view()),
     path("my-membership-orders", shopper.MyMembershipOrdersView.as_view()),
     path("order/detail/<str:order_id>", shopper.OrderDetailView.as_view()),
+    path("order/invoice/<str:order_id>", shopper.InvoiceView.as_view()),
     path("order/cancel/<str:item_id>", shopper.CancelOrderView.as_view()),
     path("re-order/products", shopper.ReOrderProductsView.as_view()),
     path("payment/place_order", placement_views.PlaceOrderView.as_view()),

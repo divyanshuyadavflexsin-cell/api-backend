@@ -878,3 +878,12 @@ def test_the_old_supplier_urls_are_gone():
         assert post(url, {}).status_code == 404
     for url in ("supplier/panama/user_details", "supplier/india/user_details"):
         assert APIClient().get(f"/api/v1/{url}").status_code == 404
+
+
+def test_without_an_sms_provider_the_phone_code_goes_to_the_applicants_email():
+    """No SMS gateway set up (the default): the code is mailed (SMTP), and the answer says so."""
+    user_id, _ = start()
+    body = post("send_otp", {"user_id": user_id, "calling_code": "+507", "mobile": "61234567"}).json()
+    assert body["status"] is True and body["message"] == "Your otp has been sent to your email."
+    sent = [m for m in mail.outbox if m.to == ["vendor@example.com"]]
+    assert sent and any(ch.isdigit() for ch in sent[-1].body)

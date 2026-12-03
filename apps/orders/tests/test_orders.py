@@ -386,3 +386,41 @@ def test_the_csv_export_has_every_row_and_writes_formula_looking_text_as_text(wo
     assert lines[0].startswith("Order Id,Ordered at,Customer") and len(lines) == 3  # every row, not one page
     assert "'=cmd() x" in lines[1]
     assert api(vera).get(URL + "admin/orders-report/export").status_code == 403
+
+
+def test_a_pickup_expiry_time_can_be_set_for_a_pickup_item_only(world):
+    admin, buyer, vera = (
+        person("admin", "admin@example.com"),
+        person("user", "b@example.com"),
+        person("vendor", "v@e.com"),
+    )
+    p = product(world, "Cake", vera)
+    _, (pickup_item,) = order(world, buyer, [(p, 1, "5")], code="X1", pickup=True, pickup_otp="123456")
+    _, (delivery_item,) = order(world, buyer, [(p, 1, "5")], code="X2")
+    client = api(admin)
+
+    def expiry(item, value):
+        body = {"order_item_id": item.pk, "pickup_expiry_date": value}
+        return client.post(URL + "order/change_status", body, format="json").json()
+
+    when = int((timezone.now() + timezone.timedelta(days=3)).timestamp())
+    assert expiry(pickup_item, when) == {
+        "status": True,
+        "message": "Pickup Expiry date added successfully",
+        "code": 200,
+    }
+    pickup_item.refresh_from_db()
+    assert pickup_item.pickupExpiryDate is not None and pickup_item.status in (
+        None,
+        "ordered",
+    )  # the status is untouched
+    bad = "The pickup expiry date is not valid."
+    past = int((timezone.now() - timezone.timedelta(days=1)).timestamp())
+    assert [expiry(pickup_item, v)["message"] for v in (past, "soon", "1e9", -5, when * 1000, "9" * 20)] == [bad] * 6
+    assert expiry(delivery_item, when)["message"] == "This status is not used for this kind of order."
+    assert (
+        client.post(
+            URL + "order/change_status", {"order_item_id": 999999, "pickup_expiry_date": when}, format="json"
+        ).json()["message"]
+        == "Order not found"
+    )

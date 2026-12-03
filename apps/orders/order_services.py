@@ -11,6 +11,8 @@ matched a pickup code across ALL orders when no order was named. Here:
 * a pickup order is only delivered with its pickup code, for that order, with a limit on wrong codes."""
 
 import hmac
+from datetime import datetime, timedelta
+from datetime import timezone as dt_timezone
 
 from django.core.cache import cache
 from django.db import transaction
@@ -112,6 +114,32 @@ def change_status(*, actor, country_id: int, item_id, status, language: str = "e
     item.save(update_fields=update)
     if new_status not in ("pickup_ready",):
         _notify(item, new_status, now)
+    return item
+
+
+MAX_EXPIRY_YEARS = 2
+
+
+@transaction.atomic
+def set_pickup_expiry(*, actor, country_id: int, item_id, timestamp) -> OrderItem:
+    """`order/change_status {order_item_id, pickup_expiry_date}` (Unix time): the last moment the customer may collect.
+
+    Laravel took any number for any order item. Here it must be a pick-up item that is not finished, and a time in
+    the future but not years away. The daily job `package_pickup_expiry` warns about it and closes the item."""
+    text = str(timestamp).strip()
+    if not text.isascii() or not text.isdigit() or len(text) > 12:
+        raise OrderError("The pickup expiry date is not valid.")
+    when = datetime.fromtimestamp(int(text), tz=dt_timezone.utc)
+    now = timezone.now()
+    if when <= now or when > now + timedelta(days=366 * MAX_EXPIRY_YEARS):
+        raise OrderError("The pickup expiry date is not valid.")
+    item = _item(actor, country_id, item_id)
+    if not item.order.is_self_pickup:
+        raise OrderError("This status is not used for this kind of order.")
+    if (item.status or "ordered") in FINAL:
+        raise OrderError(f"A {item.status} order cannot be changed.")
+    item.pickupExpiryDate, item.updated_at = when, now
+    item.save(update_fields=["pickupExpiryDate", "updated_at"])
     return item
 
 

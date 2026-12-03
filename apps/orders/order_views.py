@@ -40,11 +40,22 @@ class OrderDetailView(APIView):
 
 
 class OrderStatusView(APIView):
-    """POST order/change_status {order_item_id, status}."""
+    """POST order/change_status {order_item_id, status}, or {order_item_id, pickup_expiry_date} (Unix time)."""
 
     policy = requires("Order Management", "EDIT")
 
     def post(self, request):
+        if request.data.get("pickup_expiry_date"):  # Laravel: this field alone only stores the expiry time
+            try:
+                services.set_pickup_expiry(
+                    actor=request.user,
+                    country_id=country_id_from(request),
+                    item_id=request.data.get("order_item_id"),
+                    timestamp=request.data.get("pickup_expiry_date"),
+                )
+            except services.OrderError as error:
+                return fail(str(error))
+            return ok("Pickup Expiry date added successfully")
         try:
             services.change_status(
                 actor=request.user,
