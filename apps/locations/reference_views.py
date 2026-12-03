@@ -5,6 +5,7 @@ from apps.common.api import ok
 from apps.common.messages import language_of
 from apps.common.storefront import body, value
 
+from . import panama
 from . import reference_selectors as selectors
 
 
@@ -62,3 +63,12 @@ class BankListView(APIView):
         return ok(records=selectors.banks_of(int(country) if country.isdigit() else 1))
 
     get = post = _answer
+
+
+class PanamaProvinceView(APIView):
+    """GET panama_province: the provinces of Panama with their districts (address forms, before sign-in too)."""
+
+    policy = PUBLIC
+
+    def get(self, request):
+        return ok("Get record successfully", records=panama.provinces())

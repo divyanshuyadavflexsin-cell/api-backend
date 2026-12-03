@@ -110,6 +110,29 @@ class FakeGateway:
             raise GatewayError("The payment service is not available. Please try again later.")
         return self.subscriptions.get(subscription_id)
 
+    delayed: list[tuple] = []
+    cancelled: list[str] = []
+    changed: list[dict] = []
+
+    def delay_subscription(self, subscription_id, next_ts):
+        if subscription_id == "boom":
+            raise GatewayError("The payment service is not available. Please try again later.")
+        self.delayed.append((subscription_id, next_ts))
+
+    def cancel_subscription(self, subscription_id):
+        if subscription_id == "boom":
+            raise GatewayError("The payment service is not available. Please try again later.")
+        self.cancelled.append(subscription_id)
+
+    def change_membership(self, subscription_id, **kwargs):
+        if subscription_id == "boom":
+            raise GatewayError("The payment service is not available. Please try again later.")
+        found = self.subscriptions.get(subscription_id)
+        if found is None or found["status"] in ("canceled", "incomplete_expired"):
+            return None
+        self.changed.append({"subscription": subscription_id, **kwargs})
+        return dict(found)
+
     def start_membership(self, **kwargs):
         if self.fail_membership:
             raise GatewayError("The payment service is not available. Please try again later.")

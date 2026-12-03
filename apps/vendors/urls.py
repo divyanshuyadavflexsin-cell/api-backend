@@ -1,5 +1,6 @@
 from django.urls import path
 
+from . import follow_views as follows
 from . import onboarding_views as onboarding
 from . import store_views as stores
 from .vendor_views import (
@@ -44,4 +45,9 @@ urlpatterns = [
     path("vendor/india/save_user_details", onboarding.SaveIndiaDetailsView.as_view()),
     path("vendor/panama/user_details", onboarding.PanamaDetailsView.as_view()),
     path("vendor/india/user_details", onboarding.IndiaDetailsView.as_view()),
+    # Storefront: follow a store (Phase 5)
+    path("store/follow", follows.StoreFollowView.as_view()),
+    path("store/unfollow", follows.StoreUnfollowView.as_view()),
+    path("store/follow-status", follows.StoreFollowStatusView.as_view()),
+    path("user/followed-stores", follows.FollowedStoresView.as_view()),
 ]

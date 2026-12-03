@@ -1,8 +1,8 @@
 from django.urls import path
 
 from . import customer_views as shopper
+from . import membership_views, pickup_views, placement_views
 from . import order_views as views
-from . import pickup_views, placement_views
 from . import report_views as reports
 
 urlpatterns = [
@@ -22,4 +22,7 @@ urlpatterns = [
     path("order/cancel/<str:item_id>", shopper.CancelOrderView.as_view()),
     path("re-order/products", shopper.ReOrderProductsView.as_view()),
     path("payment/place_order", placement_views.PlaceOrderView.as_view()),
+    path("recurring-order/skip-next", membership_views.SkipNextView.as_view()),
+    path("recurring-order/cancel", membership_views.CancelView.as_view()),
+    path("update-membership-subscription", membership_views.UpdateMembershipView.as_view()),
 ]
