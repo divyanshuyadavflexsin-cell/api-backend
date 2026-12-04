@@ -27,7 +27,7 @@ from apps.common.storefront import body, clean_text, language_id, value
 from . import onboarding_documents as documents
 from . import onboarding_selectors as selectors
 from . import onboarding_services as service
-from .onboarding_auth import OnboardingError, applicant, issue_token
+from .onboarding_auth import OnboardingError, applicant, issue_token, web_form_applicant
 from .onboarding_input import INDIA, PANAMA, parse_basic, parse_profile, parse_vendor_signup, parse_web
 
 _STEPS = {"BusinessForm": 1, "BankDetailsForm": 3, "TaxForm": 4, "VerificationForm": 5}  # the form pages of the sign-up
@@ -91,7 +91,7 @@ class _WebSignupView(_Applicant):
                 )
                 token = issue_token(user)
             else:
-                user = applicant(request)
+                user = web_form_applicant(request)
             sections = parse_web(data, self.marketplace)
             service.save(user, sections, marketplace=self.marketplace, language_id=language_id(request))
         except OnboardingError as error:

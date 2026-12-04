@@ -93,6 +93,20 @@ def applicant(request) -> User:
     return found
 
 
+def web_form_applicant(request) -> User:
+    """The applicant of a step of `vendor-signup-*-web` (the storefront sign-up form), which the business decided to leave
+    open as in Laravel: a valid credential wins, otherwise the `user_id` of an application that is still a DRAFT is enough.
+    Reads stay behind a credential (see `applicant`); a submitted application stays locked either way."""
+    try:
+        return applicant(request)
+    except (NotAuthenticated, PermissionDenied):
+        claimed = ascii_int(body(request).get("user_id", request.query_params.get("user_id")))
+        user = User.objects.filter(pk=claimed, is_deleted=False).first() if claimed else None
+        if user is None or user.user_type != "vendor" or user.vendor_application_status != DRAFT:
+            raise
+        return user
+
+
 def ensure_editable(user: User) -> None:
     """A draft can be changed; a submitted application only while an administrator's edit window is open."""
     if user.status in (0, 3):

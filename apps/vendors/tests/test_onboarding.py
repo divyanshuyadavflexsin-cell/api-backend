@@ -213,19 +213,22 @@ def test_guessing_the_password_of_an_application_is_stopped():
 # ---- the credentials ------------------------------------------------------------------------------------------------------
 
 
-def test_a_later_step_without_a_credential_is_refused():
+def test_a_web_form_step_of_a_draft_works_with_the_user_id_alone():
+    """The storefront form sends no token: by the business decision the web form steps stay open for a DRAFT."""
     user_id, _ = start()
-    assert post(PANAMA, {"user_id": user_id, "businessForm": {"store_name": "X"}}).status_code == 401
-    assert post(PANAMA, {"user_id": user_id, "businessForm": {"store_name": "X"}}, "forged.token").status_code == 401
-    assert not UserBusinessDetail.objects.filter(user_id=user_id).exists()
+    assert post(PANAMA, {"user_id": user_id, "businessForm": {"store_name": "X"}}).status_code == 200
+    assert post(PANAMA, {"user_id": user_id, "businessForm": {"store_name": "X"}}, "forged.token").status_code == 200
+
+
+def test_reading_an_application_without_a_credential_is_refused():
+    user_id, _ = start()
+    assert post("get-documents", {"user_id": user_id}).status_code == 401
+    assert post("vendor-signup-details", {"user_id": user_id}).status_code == 401
 
 
 def test_a_credential_does_not_work_for_another_applicants_id():
     mine, token = start(email="a@example.com")
     other, _ = start(email="b@example.com")
-    response = post(PANAMA, {"user_id": other, "businessForm": {"store_name": "Hijacked"}}, token)
-    assert response.status_code == 403
-    assert not UserBusinessDetail.objects.filter(user_id=other).exists()
     assert post("get-documents", {"user_id": other}, token).status_code == 403
     assert mine != other
 
