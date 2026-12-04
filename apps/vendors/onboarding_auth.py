@@ -28,6 +28,7 @@ from rest_framework.exceptions import NotAuthenticated, PermissionDenied
 from apps.accounts.models import User
 from apps.accounts.people import PersonError
 from apps.common.storefront import ascii_int, body
+from apps.vendors.models import UserDocument
 
 # Naming: a vendor is a "vendor" everywhere, including `users.user_type` (the legacy database said "supplier": migration
 # accounts.0003 and the legacy importer convert it).
@@ -93,18 +94,27 @@ def applicant(request) -> User:
     return found
 
 
-def web_form_applicant(request) -> User:
-    """The applicant of a step of `vendor-signup-*-web` (the storefront sign-up form), which the business decided to leave
-    open as in Laravel: a valid credential wins, otherwise the `user_id` of an application that is still a DRAFT is enough.
-    Reads stay behind a credential (see `applicant`); a submitted application stays locked either way."""
-    try:
-        return applicant(request)
-    except (NotAuthenticated, PermissionDenied):
-        claimed = ascii_int(body(request).get("user_id", request.query_params.get("user_id")))
-        user = User.objects.filter(pk=claimed, is_deleted=False).first() if claimed else None
-        if user is None or user.user_type != "vendor" or user.vendor_application_status != DRAFT:
-            raise
-        return user
+def form_applicant(request, *, document_id=None) -> User:
+    """The applicant of a call of the storefront sign-up form, which stays OPEN as in Laravel (the business decided so):
+    no login is needed and any login token is ignored. The vendor is found by the sign-up token if one is sent, else by
+    `user_id`, else by `email` or by the owner of `document_id`. Changing still obeys `ensure_editable`."""
+    found = _user_of_token(request.META[TOKEN_HEADER]) if request.META.get(TOKEN_HEADER) else None
+    data = body(request)
+    if found is None:
+        claimed = ascii_int(data.get("user_id", request.query_params.get("user_id")))
+        if claimed:
+            found = User.objects.filter(pk=claimed, is_deleted=False).first()
+    if found is None and isinstance(data.get("email"), str) and data["email"].strip():
+        found = User.objects.filter(email__iexact=data["email"].strip(), is_deleted=False).first()
+    if found is None and document_id not in (None, ""):
+        owner = ascii_int(document_id)
+        row = UserDocument.objects.filter(pk=owner, is_deleted=False).first() if owner else None
+        found = row.user if row is not None and not row.user.is_deleted else None
+    if found is None:
+        raise NotAuthenticated
+    if found.user_type != "vendor":
+        raise PermissionDenied
+    return found
 
 
 def ensure_editable(user: User) -> None:

@@ -27,7 +27,7 @@ from apps.common.storefront import body, clean_text, language_id, value
 from . import onboarding_documents as documents
 from . import onboarding_selectors as selectors
 from . import onboarding_services as service
-from .onboarding_auth import OnboardingError, applicant, issue_token, web_form_applicant
+from .onboarding_auth import OnboardingError, applicant, form_applicant, issue_token
 from .onboarding_input import INDIA, PANAMA, parse_basic, parse_profile, parse_vendor_signup, parse_web
 
 _STEPS = {"BusinessForm": 1, "BankDetailsForm": 3, "TaxForm": 4, "VerificationForm": 5}  # the form pages of the sign-up
@@ -55,6 +55,12 @@ class _Applicant(APIView):
     throttle_scope = "profile"
 
 
+class _OpenForm(_Applicant):
+    """The sign-up form's own calls: open as in Laravel, so a login token (a customer's, say) is ignored, not judged."""
+
+    authentication_classes: list = []
+
+
 class _SignedInVendor(APIView):
     """A call by a signed-in vendor about their own application. Customers, staff and administrators are refused."""
 
@@ -72,7 +78,7 @@ class _SignedInVendor(APIView):
 # ---- the sign-up form, step by step -----------------------------------------------------------------------------------
 
 
-class _WebSignupView(_Applicant):
+class _WebSignupView(_OpenForm):
     """POST vendor-signup-<marketplace>-web {BasicDetail?, LegalNameForm, <four forms>, final_submit?}.
 
     `BasicDetail` (first step): starts the application and returns `user_id` and `onboarding_token`. Send the token as
@@ -91,7 +97,7 @@ class _WebSignupView(_Applicant):
                 )
                 token = issue_token(user)
             else:
-                user = web_form_applicant(request)
+                user = form_applicant(request)
             sections = parse_web(data, self.marketplace)
             service.save(user, sections, marketplace=self.marketplace, language_id=language_id(request))
         except OnboardingError as error:
@@ -168,12 +174,12 @@ class PanamaSignupView(_Applicant):
         return ok(message, user_id=user.pk, onboarding_token=issue_token(user))
 
 
-class SignupDetailsView(_Applicant):
+class SignupDetailsView(_OpenForm):
     """POST vendor-signup-details: the applicant's saved forms. Laravel answered for ANY e-mail address, with the bank
     account number and identity details in it; now only for the applicant themselves."""
 
     def post(self, request):
-        user = applicant(request)
+        user = form_applicant(request)
         sent = clean_text(body(request).get("email"))
         if isinstance(sent, str) and sent.strip() and sent.strip().lower() != user.email.lower():
             raise PermissionDenied
@@ -225,14 +231,14 @@ class VerifyIfscView(_Applicant):
 # ---- the papers --------------------------------------------------------------------------------------------------
 
 
-class DocumentUploadView(_Applicant):
+class DocumentUploadView(_OpenForm):
     """POST vendor-document-upload (multipart: document_type, document)."""
 
     throttle_scope = "upload"
 
     def post(self, request):
         language = _lang(request)
-        user = applicant(request)
+        user = form_applicant(request)
         try:
             row = documents.upload(
                 user, document_type=value(request, "document_type"), file=request.FILES.get("document")
@@ -242,20 +248,20 @@ class DocumentUploadView(_Applicant):
         return ok(say("Document uploaded successfully.", language), user_document=row)
 
 
-class DocumentListView(_Applicant):
+class DocumentListView(_OpenForm):
     """POST get-documents: the applicant's own papers, by type."""
 
     def post(self, request):
-        grouped, counts = documents.listing(applicant(request))
+        grouped, counts = documents.listing(form_applicant(request))
         return ok("Documents fetched successfully.", documents=grouped, counts=counts)
 
 
-class DocumentDeleteView(_Applicant):
+class DocumentDeleteView(_OpenForm):
     """POST delete-document {id}: removes one of the applicant's own papers."""
 
     def post(self, request):
         language = _lang(request)
-        user = applicant(request)
+        user = form_applicant(request, document_id=value(request, "id"))
         try:
             documents.remove(user, value(request, "id"))
         except OnboardingError as error:

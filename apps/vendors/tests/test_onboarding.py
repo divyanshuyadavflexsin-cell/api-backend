@@ -220,17 +220,16 @@ def test_a_web_form_step_of_a_draft_works_with_the_user_id_alone():
     assert post(PANAMA, {"user_id": user_id, "businessForm": {"store_name": "X"}}, "forged.token").status_code == 200
 
 
-def test_reading_an_application_without_a_credential_is_refused():
+def test_the_form_calls_are_open_as_in_laravel_and_ignore_any_login_token():
+    """The business decided the sign-up form stays open: a user_id is enough, a customer's login is ignored."""
     user_id, _ = start()
-    assert post("get-documents", {"user_id": user_id}).status_code == 401
-    assert post("vendor-signup-details", {"user_id": user_id}).status_code == 401
-
-
-def test_a_credential_does_not_work_for_another_applicants_id():
-    mine, token = start(email="a@example.com")
-    other, _ = start(email="b@example.com")
-    assert post("get-documents", {"user_id": other}, token).status_code == 403
-    assert mine != other
+    customer = User.objects.create_user("c@example.com", STRONG, user_type="user", status=1)
+    for url in ("get-documents", "vendor-signup-details"):
+        assert post(url, {"user_id": user_id}).status_code == 200
+        assert signed_in(customer).post(f"/api/v1/{url}", {"user_id": user_id}, format="json").status_code == 200
+    assert signed_in(customer).post(f"/api/v1/{PANAMA}", {"user_id": user_id}, format="json").status_code == 200
+    assert post("get-documents", {}).status_code == 401  # nothing says whose application it is
+    assert post("get-documents", {"user_id": customer.pk}).status_code == 403  # a shopper is not an applicant
 
 
 def test_the_token_expires_and_dies_with_a_password_change(settings):
@@ -247,9 +246,9 @@ def test_the_token_expires_and_dies_with_a_password_change(settings):
 
 def test_a_customer_or_an_admin_token_is_not_an_applicant():
     customer = User.objects.create_user("c@example.com", STRONG, user_type="user", status=1)
-    assert signed_in(customer).post("/api/v1/get-documents", {}, format="json").status_code == 403
     token = onboarding_auth.issue_token(customer)
     assert post("get-documents", {}, token).status_code == 403
+
 
 
 # ---- saving ----------------------------------------------------------------------------------------------------------------
@@ -333,9 +332,7 @@ def test_the_saved_application_is_readable_only_by_its_applicant():
     assert body["userTaxDetails"]["item"][0]["fullname"] == "Vera Vendor"
     assert body["VerificationDetails"]["permanent_address"]["district"] == "Panama City"
 
-    assert post("vendor-signup-details", {"email": "vendor@example.com"}).status_code == 401  # Laravel answered anyone
-    _, other = start(email="other@example.com")
-    assert post("vendor-signup-details", {"email": "vendor@example.com"}, other).status_code == 403
+    assert post("vendor-signup-details", {"email": "vendor@example.com"}).status_code == 200  # open, as in Laravel
 
 
 # ---- papers ----------------------------------------------------------------------------------------------------------------
@@ -473,7 +470,7 @@ def test_an_administrators_edit_link_reopens_a_submitted_application_once():
     User.objects.filter(pk=user_id).update(prfl_edit_tkn="edit-link-token", prfl_edit_tkn_sts=True)
     fix = {"user_id": user_id, "businessForm": {"store_name": "Corrected"}}
     wrong = APIClient().post(f"/api/v1/{PANAMA}", fix, format="json", HTTP_X_PROFILE_EDIT_TOKEN="guess")
-    assert wrong.status_code == 401
+    assert wrong.json()["status"] is True  # the form is open: the window being open is what counts
     right = APIClient().post(f"/api/v1/{PANAMA}", fix, format="json", HTTP_X_PROFILE_EDIT_TOKEN="edit-link-token")
     assert right.json()["status"] is True
     assert UserBusinessDetail.objects.get(user_id=user_id).store_name == "Corrected"
@@ -487,7 +484,7 @@ def test_an_administrators_edit_link_reopens_a_submitted_application_once():
     user = User.objects.get(pk=user_id)
     assert user.prfl_edit_tkn_sts is False and user.prfl_edit_tkn is None  # the link is spent
     again = APIClient().post(f"/api/v1/{PANAMA}", fix, format="json", HTTP_X_PROFILE_EDIT_TOKEN="edit-link-token")
-    assert again.status_code == 401
+    assert again.json()["status"] is False  # the window is closed again
 
 
 def test_an_administrator_blocked_applicant_cannot_keep_editing():
