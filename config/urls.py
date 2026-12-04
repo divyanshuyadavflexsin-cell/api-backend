@@ -1,5 +1,6 @@
 from django.conf import settings
-from django.urls import include, path
+from django.urls import include, path, re_path
+from django.views.static import serve
 
 # Same prefix as the Laravel API, so the Next.js admin only changes a base URL.
 urlpatterns = [
@@ -22,14 +23,19 @@ urlpatterns = [
 ]
 
 if settings.DEBUG:
-    from django.conf.urls.static import static
-
-    urlpatterns += static("/images/", document_root=settings.UPLOAD_ROOT)
-    urlpatterns += static("/storage/store_documents/", document_root=settings.UPLOAD_ROOT / "store_documents")
-    urlpatterns += static("/storage/documents/", document_root=settings.UPLOAD_ROOT / "documents")
     from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 
     urlpatterns += [
         path("api/schema", SpectacularAPIView.as_view(), name="schema"),
         path("api/docs", SpectacularSwaggerView.as_view(url_name="schema")),
     ]
+
+# Uploaded pictures and papers. A web server (Apache/nginx alias) should serve these in production; where there is none,
+# SERVE_UPLOADS=true lets Django do it (always on in development). Django's `serve` refuses paths outside the folder.
+if settings.DEBUG or settings.SERVE_UPLOADS:
+    for prefix, folder in (
+        ("images", settings.UPLOAD_ROOT),
+        ("storage/store_documents", settings.UPLOAD_ROOT / "store_documents"),
+        ("storage/documents", settings.UPLOAD_ROOT / "documents"),
+    ):
+        urlpatterns.append(re_path(rf"^{prefix}/(?P<path>.*)$", serve, {"document_root": folder}))

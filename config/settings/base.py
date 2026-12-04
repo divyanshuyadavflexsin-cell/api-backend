@@ -56,6 +56,8 @@ ACCESS_TOKEN_DAYS = env.int("ACCESS_TOKEN_DAYS", default=7)
 # Public base URL of uploaded files, used to build image links in API responses.
 # Files uploaded through the API (task B7). Served by the web server in production, by Django in development.
 UPLOAD_ROOT = BASE_DIR / "media" / "images"
+# Let Django serve /images/ and /storage/ itself. Off by default: production should use a web server alias.
+SERVE_UPLOADS = env.bool("SERVE_UPLOADS", default=False)
 UPLOAD_DIR_NAME = "uploads"
 # A vendor applicant has no login yet: the sign-up token that proves "this is my application" lives this long.
 ONBOARDING_TOKEN_HOURS = env.int("ONBOARDING_TOKEN_HOURS", default=72)
