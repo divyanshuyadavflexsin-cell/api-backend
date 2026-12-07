@@ -47,6 +47,15 @@ class CardGateway(Protocol):
     def read_subscription(self, subscription_id: str) -> dict | None: ...
     def delay_subscription(self, subscription_id: str, next_ts: int) -> None: ...
     def cancel_subscription(self, subscription_id: str) -> None: ...
+    def list_plans(self, product_id: str, *, active_only: bool) -> list[dict]: ...
+    def create_plan(self, *, product_id: str, cents: int, interval: str, count: int, nickname: str) -> dict: ...
+    def update_plan(self, plan_id: str, *, nickname: str, active: bool) -> dict: ...
+    def read_plan(self, plan_id: str) -> dict | None: ...
+    def start_plan_subscription(self, *, customer_id: str, plan_id: str, payment_method_id: str) -> dict: ...
+    def read_plan_subscription(self, subscription_id: str) -> dict | None: ...
+    def switch_plan_now(self, subscription_id: str, *, plan_id: str, payment_method_id: str) -> dict: ...
+    def schedule_plan_change(self, subscription_id: str, plan_id: str) -> str: ...
+    def release_plan_schedule(self, schedule_id: str) -> None: ...
     def change_membership(
         self,
         subscription_id: str,
@@ -79,8 +88,13 @@ class StripeGateway:
 
     def create_setup_intent(self, customer_id: str) -> str:
         try:
+            # Stripe now manages the payment methods from the Dashboard (payment_method_types is refused); with
+            # redirects off only the methods the card form can complete are offered
             intent = self.client.v1.setup_intents.create(
-                params={"customer": customer_id, "payment_method_types": ["card"]}
+                params={
+                    "customer": customer_id,
+                    "automatic_payment_methods": {"enabled": True, "allow_redirects": "never"},
+                }
             )
         except stripe.StripeError as error:
             raise _refused(error) from None
@@ -362,6 +376,175 @@ class StripeGateway:
         except stripe.StripeError as error:
             raise _refused(error) from None
         return {"status": found.status, "next_billing_ts": next_ts}
+
+    def list_plans(self, product_id: str, *, active_only: bool) -> list[dict]:
+        """The membership plans: the prices of the one membership product (newest first)."""
+        params: dict = {"product": product_id, "limit": 100}
+        if active_only:
+            params["active"] = True
+        try:
+            return [_plan_view(price) for price in self.client.v1.prices.list(params=params).auto_paging_iter()]
+        except stripe.StripeError as error:
+            raise _refused(error) from None
+
+    def create_plan(self, *, product_id: str, cents: int, interval: str, count: int, nickname: str) -> dict:
+        try:
+            price = self.client.v1.prices.create(
+                params={
+                    "unit_amount": cents,
+                    "currency": "usd",
+                    "recurring": {"interval": interval, "interval_count": count},
+                    "product": product_id,
+                    "nickname": nickname,
+                }
+            )
+        except stripe.StripeError as error:
+            raise _refused(error) from None
+        return _plan_view(price)
+
+    def update_plan(self, plan_id: str, *, nickname: str, active: bool) -> dict:
+        """Stripe lets only the name and the active flag of a price change (not its amount or cycle)."""
+        try:
+            price = self.client.v1.prices.update(plan_id, params={"nickname": nickname, "active": active})
+        except stripe.StripeError as error:
+            raise _refused(error) from None
+        return _plan_view(price)
+
+    # ---- a vendor's membership plan (Laravel `SubscriptionPlan@subscription` and friends) ----
+
+    def read_plan(self, plan_id: str) -> dict | None:
+        try:
+            return _plan_view(self.client.v1.prices.retrieve(plan_id))
+        except stripe.InvalidRequestError as error:
+            if getattr(error, "code", "") == "resource_missing":
+                return None
+            raise _refused(error) from None
+        except stripe.StripeError as error:
+            raise _refused(error) from None
+
+    def start_plan_subscription(self, *, customer_id: str, plan_id: str, payment_method_id: str) -> dict:
+        """The first charge happens now; a card that is declined or needs extra checking creates nothing."""
+        try:
+            found = self.client.v1.subscriptions.create(
+                params={
+                    "customer": customer_id,
+                    "items": [{"price": plan_id}],
+                    "default_payment_method": payment_method_id,
+                    "payment_behavior": "error_if_incomplete",
+                }
+            )
+        except stripe.StripeError as error:
+            raise _plan_refused(error) from None
+        return _plan_subscription_view(found)
+
+    def read_plan_subscription(self, subscription_id: str) -> dict | None:
+        try:
+            return _plan_subscription_view(self.client.v1.subscriptions.retrieve(subscription_id))
+        except stripe.InvalidRequestError as error:
+            if getattr(error, "code", "") == "resource_missing":
+                return None
+            raise _refused(error) from None
+        except stripe.StripeError as error:
+            raise _refused(error) from None
+
+    def switch_plan_now(self, subscription_id: str, *, plan_id: str, payment_method_id: str) -> dict:
+        """An upgrade: the new plan starts today. What is left of the paid time on the old plan is credited, and the
+        new plan's price less that credit is charged now (Stripe counts the unused time by the second)."""
+        try:
+            found = self.client.v1.subscriptions.retrieve(subscription_id)
+            item = found.items.data[0]
+            updated = self.client.v1.subscriptions.update(
+                subscription_id,
+                params={
+                    "items": [{"id": item.id, "price": plan_id}],
+                    "billing_cycle_anchor": "now",
+                    "proration_behavior": "create_prorations",
+                    "payment_behavior": "error_if_incomplete",
+                    "default_payment_method": payment_method_id,
+                },
+            )
+        except stripe.StripeError as error:
+            raise _plan_refused(error) from None
+        return _plan_subscription_view(updated)
+
+    def schedule_plan_change(self, subscription_id: str, plan_id: str) -> str:
+        """A downgrade: the current plan runs to the end of the paid period, then the new one takes over. A schedule
+        (not a note of ours) makes Stripe itself renew at the new price. Returns the schedule's id."""
+        try:
+            found = self.client.v1.subscriptions.retrieve(subscription_id)
+            view = _plan_subscription_view(found)
+            schedule = self.client.v1.subscription_schedules.create(params={"from_subscription": subscription_id})
+            self.client.v1.subscription_schedules.update(
+                schedule.id,
+                params={
+                    "end_behavior": "release",
+                    "phases": [
+                        {
+                            "items": [{"price": view["plan"]["id"]}],
+                            "start_date": view["period_start"],
+                            "end_date": view["period_end"],
+                        },
+                        {"items": [{"price": plan_id}], "iterations": 1},
+                    ],
+                },
+            )
+        except stripe.StripeError as error:
+            raise _plan_refused(error) from None
+        return schedule.id
+
+    def release_plan_schedule(self, schedule_id: str) -> None:
+        """Takes a planned change away: the subscription goes on as it is."""
+        try:
+            self.client.v1.subscription_schedules.release(schedule_id)
+        except stripe.InvalidRequestError as error:
+            if getattr(error, "code", "") == "resource_missing":
+                return  # already gone: nothing is planned any more
+            raise _refused(error) from None
+        except stripe.StripeError as error:
+            raise _refused(error) from None
+
+
+def _plan_refused(error: stripe.StripeError) -> GatewayError:
+    """A card that is declined says so (Stripe's message is meant for the person); anything else stays generic."""
+    if isinstance(error, stripe.CardError):
+        return GatewayError(getattr(error, "user_message", None) or "Your card was declined.")
+    if isinstance(error, stripe.InvalidRequestError) and "requires_action" in str(error).lower():
+        return GatewayError("This card needs extra verification. Please use another card.")
+    return _refused(error)
+
+
+def _plan_subscription_view(found) -> dict:
+    """A membership as the app needs it: its plan, the paid period, the card and any planned change."""
+    first = (_dig(found, "items", "data") or [None])[0]
+    start = _dig(found, "current_period_start") or _dig(first, "current_period_start")
+    end = _dig(found, "current_period_end") or _dig(first, "current_period_end")
+    method = getattr(found, "default_payment_method", None)
+    schedule = getattr(found, "schedule", None)
+    return {
+        "id": found.id,
+        "status": found.status,
+        "customer": found.customer if isinstance(found.customer, str) else getattr(found.customer, "id", None),
+        "plan": _plan_view(first.price),
+        "period_start": int(start) if start else None,
+        "period_end": int(end) if end else None,
+        "payment_method": method if isinstance(method, str) or method is None else method.id,
+        "schedule": schedule if isinstance(schedule, str) or schedule is None else schedule.id,
+    }
+
+
+def _plan_view(price) -> dict:
+    recurring = getattr(price, "recurring", None)
+    return {
+        "id": price.id,
+        "nickname": price.nickname or "",
+        "unit_amount": price.unit_amount,
+        "currency": price.currency,
+        "active": bool(price.active),
+        "recurring": {
+            "interval": getattr(recurring, "interval", None),
+            "interval_count": getattr(recurring, "interval_count", 1) or 1,
+        },
+    }
 
 
 MIN_CENTS = 50  # the smallest amount Stripe charges

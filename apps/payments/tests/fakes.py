@@ -138,3 +138,90 @@ class FakeGateway:
             raise GatewayError("The payment service is not available. Please try again later.")
         self.memberships.append(kwargs)
         return f"sub_{len(self.memberships)}"
+
+    # ---- membership plans ----
+    plans: list[dict] = []
+    plan_product: list[str] = []
+
+    def list_plans(self, product_id, *, active_only):
+        self.plan_product.append(product_id)
+        return [p for p in self.plans if p["active"] or not active_only]
+
+    def create_plan(self, *, product_id, cents, interval, count, nickname):
+        plan = {
+            "id": f"price_{len(self.plans) + 1}",
+            "nickname": nickname,
+            "unit_amount": cents,
+            "currency": "usd",
+            "active": True,
+            "recurring": {"interval": interval, "interval_count": count},
+        }
+        self.plan_product.append(product_id)
+        self.plans.insert(0, plan)
+        return plan
+
+    def update_plan(self, plan_id, *, nickname, active):
+        for plan in self.plans:
+            if plan["id"] == plan_id:
+                plan.update(nickname=nickname, active=active)
+                return plan
+        raise GatewayError("Plan not found.")
+
+    # ---- a vendor's membership ----
+    plan_subs: dict[str, dict] = {}
+    plan_calls: list[tuple] = []
+    plan_decline: str | None = None
+    schedules: dict[str, str] = {}  # schedule id -> subscription id
+
+    def read_plan(self, plan_id):
+        return next((dict(p) for p in self.plans if p["id"] == plan_id), None)
+
+    def _plan_sub(self, sub_id, plan, customer, method, schedule=None):
+        import time
+
+        now = int(time.time())
+        seconds = {"week": 7, "month": 30, "year": 365}[plan["recurring"]["interval"]] * 86400
+        view = {
+            "id": sub_id,
+            "status": "active",
+            "customer": customer,
+            "plan": dict(plan),
+            "period_start": now,
+            "period_end": now + seconds * plan["recurring"]["interval_count"],
+            "payment_method": method,
+            "schedule": schedule,
+        }
+        self.plan_subs[sub_id] = view
+        return dict(view)
+
+    def start_plan_subscription(self, *, customer_id, plan_id, payment_method_id):
+        if self.plan_decline:
+            raise GatewayError(self.plan_decline)
+        self.plan_calls.append(("start", plan_id, payment_method_id))
+        return self._plan_sub(
+            f"sub_plan_{len(self.plan_subs) + 1}", self.read_plan(plan_id), customer_id, payment_method_id
+        )
+
+    def read_plan_subscription(self, subscription_id):
+        found = self.plan_subs.get(subscription_id)
+        return dict(found) if found else None
+
+    def switch_plan_now(self, subscription_id, *, plan_id, payment_method_id):
+        if self.plan_decline:
+            raise GatewayError(self.plan_decline)
+        self.plan_calls.append(("switch", subscription_id, plan_id))
+        old = self.plan_subs[subscription_id]
+        return self._plan_sub(subscription_id, self.read_plan(plan_id), old["customer"], payment_method_id)
+
+    def schedule_plan_change(self, subscription_id, plan_id):
+        self.plan_calls.append(("schedule", subscription_id, plan_id))
+        schedule_id = f"sub_sched_{len(self.schedules) + 1}"
+        self.schedules[schedule_id] = subscription_id
+        self.plan_subs[subscription_id]["schedule"] = schedule_id
+        return schedule_id
+
+    def release_plan_schedule(self, schedule_id):
+        self.plan_calls.append(("release", schedule_id))
+        sub_id = self.schedules.pop(schedule_id, None)
+        if sub_id in self.plan_subs:
+            self.plan_subs[sub_id]["schedule"] = None

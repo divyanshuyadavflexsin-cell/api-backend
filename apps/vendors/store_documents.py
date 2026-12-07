@@ -58,7 +58,7 @@ def upload(*, user, increment_id: str, kind: str, file) -> dict:
     if existing is not None and not stores_visible_to(user).filter(pk=existing.pk).exists():
         raise DocumentError("You cannot add files to this store.")  # the id belongs to somebody else's store
     try:
-        saved = save_document(file)
+        saved = save_document(file, allow_word=False)  # the form lists images and PDF only
     except UploadError as error:
         raise DocumentError(str(error)) from None
     with transaction.atomic():

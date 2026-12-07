@@ -499,12 +499,12 @@ def test_documents_are_checked_stored_listed_reordered_and_deleted():
 @pytest.mark.parametrize(
     ("name", "content", "message"),
     [
-        ("virus.exe", b"MZ", "Only JPG, PNG, TIFF, PDF, DOC and DOCX files are allowed."),
+        ("virus.exe", b"MZ", "Only JPG, PNG, TIFF and PDF files are allowed."),
         ("fake.pdf", b"<html>not a pdf", "The file is not a valid PDF file."),
         ("fake.png", b"not an image", "The file is not a valid image."),
-        ("fake.docx", b"PK\x03\x04junk", "The file is not a valid DOCX file."),
-        ("fake.doc", b"nothing", "The file is not a valid DOC file."),
-        ("noext", b"x", "Only JPG, PNG, TIFF, PDF, DOC and DOCX files are allowed."),
+        ("fake.docx", b"PK\x03\x04junk", "Only JPG, PNG, TIFF and PDF files are allowed."),
+        ("fake.doc", b"\xd0\xcf\x11\xe0nothing", "Only JPG, PNG, TIFF and PDF files are allowed."),
+        ("noext", b"x", "Only JPG, PNG, TIFF and PDF files are allowed."),
     ],
 )
 def test_a_file_is_judged_by_what_it_is_not_by_its_name(name, content, message):
@@ -543,14 +543,17 @@ def test_upload_refusals():
     assert client.get(URL + "get-documents", {"store_id": "999999"}).json()["message"] == "Store not found"
 
 
-def test_a_real_docx_is_accepted():
+def test_a_word_file_is_not_a_store_document_even_a_real_one():
     import zipfile
 
     out = BytesIO()
     with zipfile.ZipFile(out, "w") as z:
         z.writestr("word/document.xml", "<w/>")
-    got = upload(api(vendor()), "9999", "certificate", SimpleUploadedFile("deed.docx", out.getvalue())).json()
-    assert got["status"] is True and got["document"]["image_name"].endswith("_deed.docx")
+    client = api(vendor())
+    for name, data in (("deed.docx", out.getvalue()), ("deed.doc", b"\xd0\xcf\x11\xe0" + b"0" * 50)):
+        got = upload(client, "9999", "certificate", SimpleUploadedFile(name, data)).json()
+        assert got["status"] is False and got["message"] == "Only JPG, PNG, TIFF and PDF files are allowed."
+    assert not StoreDocument.objects.filter(image_name__endswith="deed.docx").exists()
 
 
 # ---------------------------------------------------------------- India's own rules

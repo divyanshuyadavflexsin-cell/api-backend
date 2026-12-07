@@ -37,7 +37,7 @@ def remove_card(user: User, payment_method_id) -> None:
     get_gateway().detach_card(user.stripe_customer_id, card_id)
 
 
-def _own_card(gateway, user: User, card_id: str) -> dict:
+def own_card(gateway, user: User, card_id: str) -> dict:
     """The card, provided it is the user's own (or not attached to anybody yet)."""
     found = gateway.find_card(card_id)
     if found is None:
@@ -61,7 +61,7 @@ def update_card(
         subscription = Subscription.objects.filter(stripe_subscription_id=subscription_id, user=user).first()
         if subscription is None:
             raise GatewayError("Subscription not found for this user.")
-    found = _own_card(gateway, user, payment_method)
+    found = own_card(gateway, user, payment_method)
     if not found["customer"]:
         gateway.attach_card(user.stripe_customer_id, payment_method)
     updated = None

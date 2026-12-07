@@ -250,7 +250,6 @@ def test_a_customer_or_an_admin_token_is_not_an_applicant():
     assert post("get-documents", {}, token).status_code == 403
 
 
-
 # ---- saving ----------------------------------------------------------------------------------------------------------------
 
 

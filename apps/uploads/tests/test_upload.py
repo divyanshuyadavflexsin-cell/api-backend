@@ -58,3 +58,19 @@ def test_missing_file_and_customers(tmp_path):
     assert client().post("/api/v1/upload/image", {}, format="multipart").json()["message"].startswith("The document")
     assert client("user").post("/api/v1/upload/image", {}, format="multipart").status_code == 403
     assert APIClient().post("/api/v1/upload/image", {}, format="multipart").status_code == 401
+
+
+def test_save_document_takes_word_files_only_when_asked_to(settings, tmp_path):
+    import zipfile
+
+    from apps.uploads.storage import UploadError, save_document
+
+    settings.UPLOAD_ROOT = tmp_path
+    out = BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr("word/document.xml", "<w/>")
+    word = SimpleUploadedFile("deed.docx", out.getvalue())
+    assert save_document(word)["image_name"].endswith("_deed.docx")  # the vendor sign-up upload still takes Word
+    with pytest.raises(UploadError, match="Only JPG, PNG, TIFF and PDF"):
+        save_document(SimpleUploadedFile("deed.docx", out.getvalue()), allow_word=False)  # a store's does not
+    assert save_document(SimpleUploadedFile("a.pdf", b"%PDF-1"), allow_word=False)["image_name"].endswith("_a.pdf")

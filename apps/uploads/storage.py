@@ -58,8 +58,10 @@ def _is_word_zip(data: bytes) -> bool:
         return False
 
 
-def save_document(upload, *, directory: str = DOCUMENT_DIR_NAME, secret_name: bool = False) -> dict:
-    """Stores a store paper (picture, PDF or Word file) after checking what it really is, whatever its name says.
+def save_document(
+    upload, *, directory: str = DOCUMENT_DIR_NAME, secret_name: bool = False, allow_word: bool = True
+) -> dict:
+    """Stores a paper (picture, PDF or, unless `allow_word` is off, Word file) after checking what it really is.
 
     Laravel accepted a file by the extension in its name and kept the client's own file name.
     `secret_name` stores it under a random 128-bit name (identity papers: nobody can guess the link, and the name of the
@@ -69,8 +71,13 @@ def save_document(upload, *, directory: str = DOCUMENT_DIR_NAME, secret_name: bo
     data = upload.read()
     original = getattr(upload, "name", "") or ""
     claimed = original.rsplit(".", 1)[-1].lower() if "." in original else ""
-    if claimed not in {"jpg", "jpeg", "png", "tif", "tiff", "pdf", "doc", "docx"}:
-        raise UploadError("Only JPG, PNG, TIFF, PDF, DOC and DOCX files are allowed.")
+    allowed = {"jpg", "jpeg", "png", "tif", "tiff", "pdf"} | ({"doc", "docx"} if allow_word else set())
+    if claimed not in allowed:
+        raise UploadError(
+            "Only JPG, PNG, TIFF, PDF, DOC and DOCX files are allowed."
+            if allow_word
+            else "Only JPG, PNG, TIFF and PDF files are allowed."
+        )
     if claimed in ("jpg", "jpeg", "png", "tif", "tiff"):
         try:
             with Image.open(BytesIO(data)) as image:

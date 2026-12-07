@@ -12,6 +12,8 @@ from . import card_services as services
 from . import payment_history as history
 from .payment_gateway import GatewayError
 
+CARD_MODULES = ("Payment Methods", "Subscriptions")
+
 
 def _lang(request) -> str:
     return language_of(value(request, "language_code", "en"))
@@ -33,7 +35,8 @@ class _Cards(APIView):
         user = request.user
         if user.user_type in PANEL_USER_TYPES:
             needed = [self.module_action] + (["VIEW"] if self.also_view else [])
-            if not all(can(user, "Payment Methods", action) for action in needed):
+            # Choosing a plan needs the cards too, so a role that may use Subscriptions can use them for that
+            if not any(all(can(user, module, action) for action in needed) for module in CARD_MODULES):
                 raise PermissionDenied
 
 

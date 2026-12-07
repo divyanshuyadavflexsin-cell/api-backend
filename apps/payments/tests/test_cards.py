@@ -25,10 +25,10 @@ def fake_gateway(settings, db):
     FakeGateway.customers, FakeGateway.created = {}, []
 
 
-def person(user_type="vendor", email="v@example.com", actions=ALL, **extra):
+def person(user_type="vendor", email="v@example.com", actions=ALL, module="Payment Methods", **extra):
     permission = [
         {
-            "name": "Payment Methods",
+            "name": module,
             "is_checked": True,
             "permission": [{"name": a, "is_checked": a in actions} for a in ALL],
         }
@@ -112,6 +112,7 @@ class FakeStripe:
 
     def __init__(self, card_owner="cus_1", fail=None):
         self.detached = []
+        self.sent = []
         self.fail = fail
         outer = self
         self.v1 = SimpleNamespace(
@@ -136,7 +137,9 @@ class FakeStripe:
                     ]
                 ),
             ),
-            setup_intents=SimpleNamespace(create=lambda params: SimpleNamespace(client_secret="seti_x")),
+            setup_intents=SimpleNamespace(
+                create=lambda params: outer.sent.append(params) or SimpleNamespace(client_secret="seti_x")
+            ),
         )
 
 
@@ -167,6 +170,10 @@ def test_the_stripe_gateway_maps_cards_checks_the_owner_and_hides_stripe_errors(
     assert listed[0]["billing_details"]["name"] == "V W" and listed[0]["default_payment_method"] is True
     assert g.ensure_customer("cus_1", "a@b.c") == "cus_1" and g.ensure_customer(None, "a@b.c") == "cus_new"
     assert g.create_setup_intent("cus_1") == "seti_x"
+    # Stripe refuses payment_method_types now; the Dashboard decides, with redirects off
+    assert g.client.sent == [
+        {"customer": "cus_1", "automatic_payment_methods": {"enabled": True, "allow_redirects": "never"}}
+    ]
     g.detach_card("cus_1", "pm_1")
     assert g.client.detached == ["pm_1"]
     with pytest.raises(GatewayError, match="not found"):
@@ -192,3 +199,14 @@ def test_without_a_stripe_key_the_cards_say_payments_are_not_set_up(settings):
         "code": 200,
     }
     assert payment_gateway.get_gateway is not None
+
+
+def test_a_role_with_subscriptions_but_no_payment_methods_can_use_cards_to_pay_for_a_plan():
+    vendor = person(module="Subscriptions", email="s@example.com")
+    assert api(vendor).get(URL + "payment/setup_intent").status_code == 200
+    assert api(vendor).get(URL + "get/payment_method").status_code == 200
+    only_view = person(module="Subscriptions", email="t@example.com", actions=["VIEW"])
+    assert api(only_view).get(URL + "get/payment_method").status_code == 200
+    assert api(only_view).get(URL + "payment/setup_intent").status_code == 403  # adding still needs ADD
+    other = person(module="Chat", email="u@example.com")
+    assert api(other).get(URL + "get/payment_method").status_code == 403

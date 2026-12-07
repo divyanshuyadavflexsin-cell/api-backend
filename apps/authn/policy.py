@@ -20,7 +20,7 @@ PANEL_USER_TYPES = ("admin", "sub_admin", "staff", "vendor")  # customers ("user
 
 @dataclass(frozen=True)
 class Policy:
-    kind: str  # "public" | "authenticated" | "panel" | "permission"
+    kind: str  # "public" | "authenticated" | "panel" | "admin" | "permission"
     any_of: tuple[tuple[str, str], ...] = ()  # (module, action) pairs: holding ONE of them is enough
 
     def __str__(self) -> str:
@@ -30,6 +30,7 @@ class Policy:
 PUBLIC = Policy("public")  # login, health ... (no account needed)
 AUTHENTICATED = Policy("authenticated")  # any signed-in user (logout, my own profile)
 PANEL_USER = Policy("panel")  # any signed-in panel user (not a customer), whatever the role: shared helpers
+ADMIN_ONLY = Policy("admin")  # the platform admin and nobody else, whatever role or permission another account holds
 
 
 def requires(module: str, action: str, *alternatives: tuple[str, str]) -> Policy:
@@ -80,6 +81,8 @@ def allows(policy: Policy, user) -> bool:
         return True
     if policy.kind == "panel":
         return user.user_type in PANEL_USER_TYPES
+    if policy.kind == "admin":
+        return user.user_type == "admin"
     return any(can(user, module, action) for module, action in policy.any_of)
 
 

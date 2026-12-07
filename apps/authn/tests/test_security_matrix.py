@@ -78,6 +78,8 @@ def test_nobody_gets_in_who_should_not(world):  # noqa: F811
     User.objects.filter(pk=off.pk).update(status=0)
     switched_off = off
     revoked_user = user_with(everything, user_type="vendor", email="revoked@example.com")
+    everyone_else = user_with(everything, user_type="vendor", email="allperms@example.com")
+    norole_staff_all = client_for(user_with(everything, user_type="sub_admin", email="subadmin@example.com"))
     revoked = client_for(revoked_user)
     AccessToken.objects.filter(user=revoked_user).update(revoked_at="2020-01-01T00:00:00Z")
     anonymous = APIClient()
@@ -93,8 +95,12 @@ def test_nobody_gets_in_who_should_not(world):  # noqa: F811
             "revoked token": (revoked, {401}),
             "switched off": (switched_off, {401, 403}),
         }
-        if policy.kind in ("panel", "permission"):
+        if policy.kind in ("panel", "permission", "admin"):
             callers["customer"] = (customer, {403})
+        if policy.kind == "admin":
+            # a vendor or staff member holding every permission of every module is still not the admin
+            callers["vendor with every permission"] = (client_for(everyone_else), {403})
+            callers["staff with every permission"] = (norole_staff_all, {403})
         if policy.kind == "permission":
             callers["panel user, no role"] = (norole, {403})
             partial = user_with(
