@@ -1,6 +1,7 @@
 """The card gateway (Stripe). One small interface, so the rest of the code never imports Stripe and the tests use a
 fake. Laravel called Stripe from controllers with a secret key read from the database on every request."""
 
+import logging
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Protocol
@@ -8,6 +9,8 @@ from typing import Protocol
 import stripe
 from django.conf import settings
 from django.utils.module_loading import import_string
+
+log = logging.getLogger(__name__)
 
 
 class GatewayError(Exception):
@@ -650,7 +653,18 @@ def _invoice(i) -> dict:
 
 
 def _refused(error: stripe.StripeError) -> GatewayError:
-    """What the user may read: Stripe's own message for a card or request problem, nothing for anything else."""
+    """What the user may read: Stripe's own message for a card or request problem, nothing for anything else.
+
+    The real reason (auth, permissions, network, rate limit, ...) is never safe to show a shopper, but it must not be
+    lost either: log it here, once, for every caller, so a silent "payment service not available" is diagnosable from
+    the server log instead of only from Stripe's own dashboard."""
+    log.error(
+        "Stripe refused a call: %s: %s (code=%s, request_id=%s)",
+        type(error).__name__,
+        error.user_message or str(error),
+        getattr(error, "code", None),
+        getattr(error, "request_id", None),
+    )
     if isinstance(error, stripe.InvalidRequestError) and getattr(error, "code", "") == "resource_missing":
         return GatewayError("Payment method not found.")
     return GatewayError("The payment service is not available. Please try again later.")
