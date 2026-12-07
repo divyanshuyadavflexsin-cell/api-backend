@@ -513,6 +513,15 @@ def test_a_file_is_judged_by_what_it_is_not_by_its_name(name, content, message):
     assert got["status"] is False and not StoreDocument.objects.exclude(image_name="id.png").exists()
 
 
+def test_a_file_over_10mb_is_refused_and_one_of_exactly_10mb_is_not():
+    boss = vendor()
+    big = SimpleUploadedFile("big.pdf", b"%PDF-" + b"0" * (10 * 1024 * 1024 - 4))  # 10MB + 1 byte
+    got = upload(api(boss), "5555", "bill", big).json()
+    assert got == {"status": False, "message": "The file must not exceed 10MB.", "code": 200}
+    exact = SimpleUploadedFile("ok.pdf", b"%PDF-" + b"0" * (10 * 1024 * 1024 - 5))  # exactly 10MB
+    assert upload(api(boss), "5555", "bill", exact).json()["status"] is True
+
+
 def test_upload_refusals():
     boss, other = vendor(), vendor("o@example.com")
     client = api(boss)

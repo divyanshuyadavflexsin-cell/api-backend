@@ -217,6 +217,11 @@ def listed(client):
         ({"dob": ""}, "The dob field is required."),
         ({"dob": "02-04-1995"}, "The dob does not match the format Y-m-d."),
         ({"dob": "2999-01-01"}, "The dob must be a date before today."),
+        ({"dob": "2015-01-01"}, "The dob must be at least 18 years before today."),
+        ({"calling_code": "+507", "mobile": "123456789"}, "A phone number in Panama must have 7 to 8 digits."),
+        ({"calling_code": "+507", "mobile": "123456"}, "A phone number in Panama must have 7 to 8 digits."),
+        ({"mobile": "98765"}, "A phone number in India must have 10 digits."),
+        ({"mobile": "98765432101"}, "A phone number in India must have 10 digits."),
         ({"gender": ""}, "The gender field is required."),
         ({"gender": "robot"}, "The gender is not valid."),
         ({"employee_position": "abc"}, "The role is not valid."),
@@ -228,6 +233,22 @@ def test_what_the_form_sends_is_checked(change, message):
     got = api(boss).post("/api/v1/staff/create", body(hand_out_role(boss), **change), format="json").json()
     assert got == {"status": False, "message": message, "code": 200}
     assert not User.objects.filter(user_type="staff").exists()
+
+
+def test_exactly_18_years_old_and_a_panama_number_of_8_digits_are_accepted():
+    from datetime import date
+
+    from apps.accounts.person_input import years_before
+
+    boss = vendor()
+    role = hand_out_role(boss)
+    adult = years_before(date.today(), 18).isoformat()
+    got = api(boss).post(
+        "/api/v1/staff/create",
+        body(role, dob=adult, calling_code="+507", mobile="61234567"),
+        format="json",
+    )
+    assert got.json()["status"] is True
 
 
 def test_an_email_is_used_once_and_only_roles_and_stores_the_user_may_hand_out_are_allowed():

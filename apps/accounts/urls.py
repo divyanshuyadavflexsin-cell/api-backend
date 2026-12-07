@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import customer_views, role_views, shopper_views, staff_views, subadmin_views
+from . import account_views, customer_views, role_views, shopper_views, staff_views, subadmin_views
 
 urlpatterns = [
     # Customer storefront
@@ -30,6 +30,7 @@ urlpatterns = [
     path("staff/update/<int:staff_user_id>", staff_views.StaffUpdateView.as_view()),
     path("staff/save-staff_member-in-draft", staff_views.StaffDraftView.as_view()),
     path("staff/delete/<int:staff_user_id>", staff_views.StaffDeleteView.as_view()),
+    path("account/profile", account_views.OwnProfileView.as_view()),
     path("roles", role_views.RoleListView.as_view()),
     path("roles/<int:role_id>", role_views.RoleListView.as_view()),
     path("permission", role_views.PermissionTemplateView.as_view()),
