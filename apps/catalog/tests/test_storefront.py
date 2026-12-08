@@ -678,6 +678,69 @@ def test_variants_prefer_a_row_with_pictures_when_no_row_holds_every_pick(world,
     assert body["selected"]["price"] == "70.00" and body["selected"]["images"][0]["image_name"] == "p.png"
 
 
+def test_one_picked_value_lists_the_pictures_of_every_combination_that_holds_it(world, seller, shop):
+    """Red alone shows the pictures of Red + Cotton AND Red + Palm Fibre; a complete combination shows only its own;
+    anything with no picture shows the product's own pictures."""
+    from apps.catalog.models import ProductAttributeInventoryImage, ProductGallery
+
+    p = product(world, seller, shop, "Mug", price="20")
+    ProductGallery.objects.create(product=p, image_name="main.png", dir_name="store_documents")
+
+    def make(kind, names):
+        a = Attribute.objects.create(type="dropdown", country=world["india"])
+        AttributeDescription.objects.create(attribute=a, language=world["en"], attribute_name=kind)
+        out = []
+        for n in names:
+            v = AttributeValue.objects.create(attribute=a, country=world["india"])
+            AttributeValueDescription.objects.create(
+                attribute=a, attribute_value=v, language=world["en"], attribute_value_name=n
+            )
+            out.append(v)
+        return a, out
+
+    color, (red, white, blue) = make("Color", ["Red", "White", "Blue"])
+    material, (cotton, palm) = make("Material", ["Cotton", "Palm Fibre"])
+
+    def row(sku, values, *names):
+        inv = ProductAttributeInventory.objects.create(
+            product=p, attribute=color, attribute_value=values[0], sku=sku, price="20", quantity=5,
+            country=world["india"],
+        )  # fmt: skip
+        for v, a in zip(values, (color, material), strict=True):
+            ProductInventoryValue.objects.create(inventory=inv, attribute=a, attribute_value=v)
+        for order, name in enumerate(names):
+            ProductAttributeInventoryImage.objects.create(
+                inventory=inv, image_name=name, dir_name="store_documents", sort_order=order
+            )
+
+    row("R-C", (red, cotton), "red-cotton.png", "shared.png")
+    row("R-P", (red, palm), "red-palm.png", "shared.png")  # one picture is on both rows: listed once
+    row("W-C", (white, cotton), "white-cotton.png")
+    row("W-P", (white, palm))  # no pictures
+    row("B-C", (blue, cotton))  # no pictures, and Blue has none anywhere
+
+    def images(*picks):
+        body = post(
+            "get_variant_by_product",
+            {"attribute": [{"product_id": p.pk, "attribute_id": a.pk, "attribute_value_id": v.pk} for a, v in picks]},
+        ).json()
+        assert body["status"] is True
+        listed = [i["image_name"] for i in body["selected"]["images"]]
+        assert all([i["image_name"] for i in r["images"]] == listed for r in body["records"])  # every record agrees
+        return listed
+
+    # one value: every combination that holds it, each picture once
+    assert images((color, red)) == ["red-cotton.png", "shared.png", "red-palm.png"]
+    assert images((material, cotton)) == ["red-cotton.png", "shared.png", "white-cotton.png"]
+    assert images((color, white)) == ["white-cotton.png"]
+    # a complete combination: only its own pictures
+    assert images((color, red), (material, cotton)) == ["red-cotton.png", "shared.png"]
+    assert images((color, red), (material, palm)) == ["red-palm.png", "shared.png"]
+    # no picture at all (alone or as a combination): the product's own pictures
+    assert images((color, blue)) == ["main.png"]
+    assert images((color, white), (material, palm)) == ["main.png"]
+
+
 def test_a_cart_with_one_unavailable_product_keeps_the_offers_of_the_others(world, seller, shop):
     from apps.promotions.models import RecurringPromo
 

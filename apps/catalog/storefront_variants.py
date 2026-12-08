@@ -18,6 +18,7 @@ from .models import (
     ProductAttributeInventory,
     ProductAttributeInventoryImage,
     ProductDescription,
+    ProductGallery,
     ProductVariant,
     ProductVariantAttribute,
     ProductVariantDescription,
@@ -158,6 +159,36 @@ def _best_for_selection(rows: list, country_id: int, selected: list[int]):
     return None
 
 
+MAX_PICTURES = 30  # a ceiling for the merged list, so one pick can never return an endless gallery
+
+
+def _pictures_of_selection(rows: list, country_id: int, selected: list[int]) -> list[dict]:
+    """One value picked before the others (Red): the pictures of EVERY combination that holds it (Red + Cotton and
+    Red + Palm Fibre), each picture once, in the inventory's order. A complete combination keeps its own pictures
+    (nothing is merged), and so does a pick that no combination holds."""
+    chosen = [r for r in rows if r.country_id == country_id] or rows
+    wanted = set(selected)
+    holding = [r for r in chosen if _holds(r, selected)]
+    if not holding or any(_inventory_values(r) == wanted for r in holding):
+        return []
+    by_row: dict[int, list[dict]] = {}
+    for image in ProductAttributeInventoryImage.objects.filter(
+        inventory_id__in=[r.pk for r in holding], is_deleted=False
+    ).order_by("sort_order", "id"):
+        by_row.setdefault(image.inventory_id, []).append(
+            _image(image.image_name, image.dir_name, image.image_mime, image.image_data)
+        )
+    seen: set[tuple] = set()
+    merged: list[dict] = []
+    for row in holding:
+        for picture in by_row.get(row.pk) or _row_image(row):
+            key = (picture["dir_name"], picture["image_name"])
+            if key not in seen:
+                seen.add(key)
+                merged.append(picture)
+    return merged[:MAX_PICTURES]
+
+
 def _apply_inventory(payload: dict, pick: Pick, country_id: int, selected: list[int], rows: list) -> None:
     found = _candidates(rows, pick, country_id) or [
         r for r in rows if pick.attribute_value_id in _inventory_values(r)
@@ -266,11 +297,34 @@ def _from_inventory(picks: list[Pick], product: Product, *, language_id: int, co
     chosen = dict(records[-1])  # the last click is the "selected" one (Laravel behaviour)
     if best and (not chosen.get("images") or not chosen.get("price")):
         _overlay(chosen, best, selected, rows)
+    merged = _pictures_of_selection(rows, country_id, selected)
+    if merged:
+        for record in (chosen, *records):
+            record["images"] = list(merged)
     return chosen, records
 
 
+def _default_images(product_id: int) -> list[dict]:
+    """The product's own pictures: what the page shows before anything is picked."""
+    rows = ProductGallery.objects.filter(product_id=product_id, is_deleted=False).order_by("id")
+    return [_image(g.image_name, g.dir_name, None, None) for g in rows if g.image_name]
+
+
 def variant_for(*, picks: list[Pick], language_id: int, country_id: int) -> tuple[dict, list[dict]]:
-    """(selected, records) for the clicked attribute values of ONE product that is on sale."""
+    """(selected, records) for the clicked attribute values of ONE product that is on sale.
+
+    A pick (or a combination) with no picture of its own gets the product's own pictures, so no client has to guess.
+    """
+    selected, records = _variant_for(picks=picks, language_id=language_id, country_id=country_id)
+    if selected or records:
+        defaults = _default_images(picks[0].product_id)
+        for record in (selected, *records):
+            if record is not None and not record.get("images"):
+                record["images"] = list(defaults)
+    return selected, records
+
+
+def _variant_for(*, picks: list[Pick], language_id: int, country_id: int) -> tuple[dict, list[dict]]:
     product = Product.objects.filter(
         pk=picks[0].product_id, is_deleted=False, status=True, store__is_deleted=False, store__status=True
     ).first()
