@@ -211,6 +211,9 @@ REST_FRAMEWORK = {
 # Cache: rate limits, code-attempt counters and send caps live here. The default is per process (one counter per
 # worker), fine for development only. In production set CACHE_URL=redis://host:6379/1 so workers share them.
 CACHES = {"default": env.cache("CACHE_URL", default="locmemcache://")}
+if "redis" in CACHES["default"]["BACKEND"]:
+    # protocol 2: an older Redis server (before 6) refuses the newer protocol ("unknown command HELLO")
+    CACHES["default"]["OPTIONS"] = {"protocol": 2}
 
 # The old Angular "reset password" screen posts only {user_id, password, confirm_password}: it drops the `reset_token`
 # that `verify_otp` now returns. True = accept that, relying on "this account's code was verified in the last 15
