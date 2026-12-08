@@ -159,7 +159,8 @@ CHANNEL_LAYERS = {
     # protocol 2: an older Redis server (before 6) refuses the newer protocol ("unknown command HELLO")
     "default": {
         "BACKEND": "channels_redis.core.RedisChannelLayer",
-        "CONFIG": {"hosts": [{"address": _channel_redis, "protocol": 2}]},
+        # socket_timeout: the channel layer waits up to 5 s for news; the library's own 5 s default would cut that wait
+        "CONFIG": {"hosts": [{"address": _channel_redis, "protocol": 2, "socket_timeout": 20}]},
     }
     if _channel_redis
     else {"BACKEND": "channels.layers.InMemoryChannelLayer"}
