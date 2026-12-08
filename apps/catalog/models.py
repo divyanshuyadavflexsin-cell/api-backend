@@ -140,6 +140,19 @@ class ProductAttribute(models.Model):
         db_table = "product_attribute"
 
 
+class ProductAttributeLink(models.Model):
+    """An attribute assigned to a product before (or without) any of its values being picked: the product form then
+    offers the attribute with its values. `ProductAttribute` keeps the chosen values and needs one per row."""
+
+    product = models.ForeignKey("catalog.Product", on_delete=models.CASCADE, related_name="attribute_links")
+    attribute = models.ForeignKey("catalog.Attribute", on_delete=models.CASCADE, related_name="product_links")
+    created_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "product_attribute_links"
+        constraints = [models.UniqueConstraint(fields=["product", "attribute"], name="uniq_product_attribute_link")]
+
+
 class ProductAttributeInventory(models.Model):
     id = models.BigAutoField(primary_key=True)
     product = models.ForeignKey("catalog.Product", on_delete=models.CASCADE)

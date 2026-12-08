@@ -33,6 +33,7 @@ class ProductListView(APIView):
             params=ListParams.from_request(request, default_desc=True),
             store_id=_int(q.get("store_id")),
             product_id=_int(q.get("product_id")),
+            attribute_id=_int(q.get("attribute_id")),
         )
         params = ListParams.from_request(request)
         last_page = max(1, -(-total // params.per_page))

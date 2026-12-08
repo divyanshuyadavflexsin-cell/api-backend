@@ -12,6 +12,7 @@ from .models import (
     AttributeValue,
     CategoryAttribute,
     ProductAttribute,
+    ProductAttributeLink,
 )
 from .translation import Translator, get_translator
 
@@ -83,5 +84,6 @@ def delete_attribute(attribute_id: int) -> bool:
         return False
     AttributeValue.objects.filter(attribute_id=attribute_id).update(is_deleted=True)
     ProductAttribute.objects.filter(attribute_id=attribute_id).delete()
+    ProductAttributeLink.objects.filter(attribute_id=attribute_id).delete()
     CategoryAttribute.objects.filter(attribute_id=attribute_id).delete()  # was: editing a comma separated text column
     return True

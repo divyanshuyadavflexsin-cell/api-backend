@@ -14,6 +14,7 @@ from .models import (
     Category,
     CategoryAttribute,
     ProductAttribute,
+    ProductAttributeLink,
     ProductCategoryMapping,
 )
 
@@ -53,7 +54,12 @@ def attributes_for_category(*, category_id: int, language_id: int, product_id: i
         ):
             assigned.setdefault(attribute_id, set()).add(value_id)
         own = CategoryAttribute.objects.filter(category=category).values_list("attribute_id", flat=True)
-        attribute_ids = list(assigned) + [a for a in own if a not in assigned]
+        # attributes put on the product from the attribute's page, whose values are still to be picked
+        linked = ProductAttributeLink.objects.filter(product_id=product_id, attribute__is_deleted=False)
+        attribute_ids = list(assigned)
+        for attribute_id in [*linked.values_list("attribute_id", flat=True), *own]:
+            if attribute_id not in attribute_ids:
+                attribute_ids.append(attribute_id)
     else:
         assigned = {}
         own = CategoryAttribute.objects.filter(category=category).values_list("attribute_id", flat=True)

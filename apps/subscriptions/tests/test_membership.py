@@ -426,6 +426,7 @@ def test_the_stripe_gateway_asks_stripe_for_exactly_what_the_rules_say(settings)
             subscriptions=N(
                 create=record("create", found), update=record("update", found), retrieve=lambda *a, **k: found
             ),
+            prices=N(retrieve=lambda *a, **k: N(recurring=N(interval="month", interval_count=1))),
             subscription_schedules=N(
                 create=record("schedule", N(id="sub_sched_1")),
                 update=record("phases", None),
@@ -443,7 +444,7 @@ def test_the_stripe_gateway_asks_stripe_for_exactly_what_the_rules_say(settings)
     gateway.switch_plan_now("sub_1", plan_id="price_new", payment_method_id="pm_2")
     assert sent["update"][1] == {
         "items": [{"id": "si_1", "price": "price_new"}],
-        "billing_cycle_anchor": "now",  # the new plan starts today ...
+        "billing_cycle_anchor": {"type": "now"},  # the new plan starts today ...
         "proration_behavior": "create_prorations",  # ... and the unused days of the old one are credited
         "payment_behavior": "error_if_incomplete",
         "default_payment_method": "pm_2",
@@ -452,7 +453,10 @@ def test_the_stripe_gateway_asks_stripe_for_exactly_what_the_rules_say(settings)
     assert sent["schedule"][1] == {"from_subscription": "sub_1"}
     assert sent["phases"][1]["phases"] == [
         {"items": [{"price": "price_old"}], "start_date": 100, "end_date": 200},  # the paid period stays as it is
-        {"items": [{"price": "price_new"}], "iterations": 1},  # then the new plan
+        {  # then one period of the new plan
+            "items": [{"price": "price_new"}],
+            "duration": {"interval": "month", "interval_count": 1},
+        },
     ]
     assert sent["phases"][1]["end_behavior"] == "release"
 

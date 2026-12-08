@@ -168,3 +168,17 @@ def test_permissions_are_enforced(world):
     client = api(viewer)
     assert client.delete(f"/api/v1/product/delete/{p.pk}").status_code == 403
     assert api(make_user("user", "c@example.com")).get("/api/v1/product/list").status_code == 403
+
+
+def test_the_list_can_be_narrowed_to_the_products_an_attribute_is_assigned_to(world):
+    color, size = attribute(world, "Color"), attribute(world, "Size")
+    value = AttributeValue.objects.create(attribute=color, country=world["india"])
+    other = AttributeValue.objects.create(attribute=size, country=world["india"])
+    red, blue, plain = (make_product(world, n) for n in ("Red", "Blue", "Plain"))
+    ProductAttribute.objects.create(product=red, attribute=color, attribute_value=value)
+    ProductAttribute.objects.create(product=blue, attribute=size, attribute_value=other)
+    ProductAttribute.objects.create(product=plain, attribute=color, attribute_value=value, is_deleted=True)
+    client = api(make_user())
+    assert names(client, f"attribute_id={color.pk}") == ["Red"]  # not the size one, not the removed link
+    assert names(client, f"attribute_id={size.pk}") == ["Blue"]
+    assert sorted(names(client)) == ["Blue", "Plain", "Red"]

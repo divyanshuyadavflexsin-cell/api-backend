@@ -5,7 +5,7 @@ for every product (category, breadcrumb, attributes, one for each attribute and 
 products is read first, then categories, attributes, galleries and prices in one query each.
 """
 
-from django.db.models import Case, IntegerField, OuterRef, QuerySet, Subquery, Value, When
+from django.db.models import Case, IntegerField, OuterRef, Q, QuerySet, Subquery, Value, When
 
 from apps.common.api import ListParams
 from apps.common.files import stored_file_url
@@ -23,6 +23,7 @@ from .models import (
     Product,
     ProductAttribute,
     ProductAttributeInventory,
+    ProductAttributeLink,
     ProductCategoryMapping,
     ProductDescription,
     ProductGallery,
@@ -54,6 +55,7 @@ def list_products(
     params: ListParams,
     store_id: int | None = None,
     product_id: int | None = None,
+    attribute_id: int | None = None,
 ) -> tuple[list[dict], int]:
     language_id = _english_id()
     qs = product_queryset(user=user, country_id=country_id, language_id=language_id)
@@ -61,6 +63,11 @@ def list_products(
         qs = qs.filter(pk=product_id)
     if store_id:
         qs = qs.filter(store_id=store_id)
+    if attribute_id:  # the products an attribute is assigned to (the scope above still decides which ones may be seen)
+        qs = qs.filter(
+            Q(pk__in=ProductAttribute.objects.filter(attribute_id=attribute_id, is_deleted=False).values("product_id"))
+            | Q(pk__in=ProductAttributeLink.objects.filter(attribute_id=attribute_id).values("product_id"))
+        )
     if params.alphabet:
         qs = qs.filter(product_name__istartswith=params.alphabet)
     if params.keyword:

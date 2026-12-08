@@ -11,6 +11,7 @@ from apps.accounts.models import Role, User
 from apps.authn.permissions import PolicyPermission
 from apps.authn.policy import PUBLIC, can, policy_of, requires
 from apps.authn.tokens import issue_token
+from apps.catalog.models import Attribute
 from apps.locations.models import Country, Language
 
 pytestmark = pytest.mark.django_db
@@ -116,9 +117,11 @@ def test_each_attribute_endpoint_needs_its_own_action(world):
 
     editor = client_for(user_with(role_json(**{"Product Attribute": ["VIEW", "ADD", "DELETE"]}), email="e@x.io"))
     assert editor.post(CREATE, BODY, format="json").json()["status"] is True
+    made = Attribute.objects.latest("id").pk  # the one just made (its id depends on what ran before)
     assert (
-        editor.delete(DELETE).json()["message"] == "Product attribute has been deleted successfully."
-    )  # the one just made
+        editor.delete(f"/api/v1/product/attribute/delete/{made}").json()["message"]
+        == "Product attribute has been deleted successfully."
+    )
     missing = editor.delete("/api/v1/product/attribute/delete/999").json()
     assert missing["message"] == "Product attribute not found."  # allowed in, then a clean business error
 

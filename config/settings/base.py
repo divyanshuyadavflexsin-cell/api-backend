@@ -156,7 +156,11 @@ ASGI_APPLICATION = "config.asgi.application"
 CHAT_WS_ALLOWED_ORIGINS = env.list("CHAT_WS_ALLOWED_ORIGINS", default=["*"] if DEBUG else [])
 _channel_redis = env("CHANNEL_REDIS_URL", default="")
 CHANNEL_LAYERS = {
-    "default": {"BACKEND": "channels_redis.core.RedisChannelLayer", "CONFIG": {"hosts": [_channel_redis]}}
+    # protocol 2: an older Redis server (before 6) refuses the newer protocol ("unknown command HELLO")
+    "default": {
+        "BACKEND": "channels_redis.core.RedisChannelLayer",
+        "CONFIG": {"hosts": [{"address": _channel_redis, "protocol": 2}]},
+    }
     if _channel_redis
     else {"BACKEND": "channels.layers.InMemoryChannelLayer"}
 }

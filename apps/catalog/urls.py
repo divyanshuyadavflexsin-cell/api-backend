@@ -1,5 +1,6 @@
 from django.urls import path
 
+from . import attribute_product_views as assign
 from . import attribute_views as views
 from . import category_views, menu_views, product_views, review_views, storefront_views, value_views
 
@@ -13,6 +14,9 @@ urlpatterns = [
     path("product/attribute/value/create", value_views.AttributeValueCreateView.as_view()),
     path("product/attribute/value/update/<int:value_id>", value_views.AttributeValueUpdateView.as_view()),
     path("product/attribute/value/delete/<int:value_id>", value_views.AttributeValueDeleteView.as_view()),
+    path("product/attribute/products/search", assign.AttributeProductSearchView.as_view()),
+    path("product/attribute/products/add", assign.AttributeProductAddView.as_view()),
+    path("product/attribute/products/remove", assign.AttributeProductRemoveView.as_view()),
     path("product/list", product_views.ProductListView.as_view()),
     path("product/edit", product_views.ProductEditView.as_view()),
     path("product/save-in-draft", product_views.ProductDraftView.as_view()),

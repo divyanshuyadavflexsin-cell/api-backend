@@ -460,7 +460,7 @@ class StripeGateway:
                 subscription_id,
                 params={
                     "items": [{"id": item.id, "price": plan_id}],
-                    "billing_cycle_anchor": "now",
+                    "billing_cycle_anchor": {"type": "now"},  # this API version wants an object, not "now"
                     "proration_behavior": "create_prorations",
                     "payment_behavior": "error_if_incomplete",
                     "default_payment_method": payment_method_id,
@@ -476,6 +476,7 @@ class StripeGateway:
         try:
             found = self.client.v1.subscriptions.retrieve(subscription_id)
             view = _plan_subscription_view(found)
+            every = self.client.v1.prices.retrieve(plan_id).recurring  # how long the new plan's first period lasts
             schedule = self.client.v1.subscription_schedules.create(params={"from_subscription": subscription_id})
             self.client.v1.subscription_schedules.update(
                 schedule.id,
@@ -487,7 +488,11 @@ class StripeGateway:
                             "start_date": view["period_start"],
                             "end_date": view["period_end"],
                         },
-                        {"items": [{"price": plan_id}], "iterations": 1},
+                        {
+                            "items": [{"price": plan_id}],
+                            # one period of the new plan (this API version has `duration`, not `iterations`)
+                            "duration": {"interval": every.interval, "interval_count": every.interval_count},
+                        },
                     ],
                 },
             )

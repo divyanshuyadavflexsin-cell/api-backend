@@ -16,6 +16,7 @@ from .models import (
     CategoryAttribute,
     Product,
     ProductAttribute,
+    ProductAttributeLink,
     ProductCategoryMapping,
     ProductDescription,
     ProductGallery,
@@ -243,6 +244,7 @@ def unlink_attribute(user, *, attribute_id: int, product_id: int | None, categor
         if product is None:
             raise ProductError("Product not found.")
         ProductAttribute.objects.filter(product=product, attribute_id=attribute_id).delete()
+        ProductAttributeLink.objects.filter(product=product, attribute_id=attribute_id).delete()
         ProductVariantAttribute.objects.filter(product=product, attribute_id=attribute_id).update(is_deleted=1)
         AttributeValue.objects.filter(attribute_id=attribute_id, product=product).update(product=None)
     if category_id:
