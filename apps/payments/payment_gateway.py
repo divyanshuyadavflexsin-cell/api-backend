@@ -243,12 +243,11 @@ class StripeGateway:
                     "payment_method": payment_method_id,
                     "description": description,
                     "metadata": metadata,
-                    "confirmation_method": "manual",
                     "confirm": True,
                     "off_session": False,
-                    # Stripe refuses `confirmation_method` together with `automatic_payment_methods`, so card-only
-                    # is named here instead; that also rules out redirect-based methods.
-                    "payment_method_types": ["card"],
+                    # Stripe's current API refuses `confirmation_method` and `payment_method_types`; payment methods
+                    # come from the Dashboard, and redirects are turned off here (no return_url is ever given).
+                    "automatic_payment_methods": {"enabled": True, "allow_redirects": "never"},
                 },
                 options={"idempotency_key": key},
             )
@@ -274,7 +273,12 @@ class StripeGateway:
 
     def confirm_payment(self, payment_intent_id: str) -> dict:
         try:
-            return _intent_view(self.client.v1.payment_intents.confirm(payment_intent_id))
+            intent = self.client.v1.payment_intents.retrieve(payment_intent_id)
+            # With automatic confirmation the browser's bank check already completes the payment; only an intent
+            # still waiting for confirmation is confirmed here.
+            if intent.status == "requires_confirmation":
+                intent = self.client.v1.payment_intents.confirm(payment_intent_id)
+            return _intent_view(intent)
         except stripe.CardError as error:
             raise GatewayError(error.user_message or "Your card was declined.") from None
         except stripe.StripeError as error:
