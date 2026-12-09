@@ -140,6 +140,13 @@ class FakeStripe:
             setup_intents=SimpleNamespace(
                 create=lambda params: outer.sent.append(params) or SimpleNamespace(client_secret="seti_x")
             ),
+            payment_intents=SimpleNamespace(
+                create=lambda params, options=None: outer.sent.append(params)
+                or SimpleNamespace(
+                    id="pi_x", status="succeeded", amount=params["amount"], currency=params["currency"],
+                    customer=params["customer"], metadata=params["metadata"],
+                )  # fmt: skip
+            ),
         )
 
 
@@ -187,6 +194,23 @@ def test_the_stripe_gateway_maps_cards_checks_the_owner_and_hides_stripe_errors(
     with pytest.raises(GatewayError) as caught:
         broken.create_setup_intent("cus_1")
     assert str(caught.value) == "The payment service is not available. Please try again later."
+
+
+def test_start_payment_turns_off_redirect_based_methods_like_the_setup_intent_does(settings):
+    """Traced live: `place_order` failed on every attempt with "you must provide a return_url" because the Dashboard
+    has redirect-based payment methods on and `start_payment` never told Stripe to leave them out, unlike
+    `create_setup_intent`, which already does."""
+    g = gateway(settings)
+    intent = g.start_payment(
+        customer_id="cus_1",
+        payment_method_id="pm_1",
+        cents=500,
+        description="Order abc",
+        metadata={"user": "1"},
+        key="idem-1",
+    )
+    assert intent["status"] == "succeeded" and intent["amount"] == 500
+    assert g.client.sent[-1]["automatic_payment_methods"] == {"enabled": True, "allow_redirects": "never"}
 
 
 def test_ensure_customer_makes_a_new_one_when_the_saved_id_is_gone_from_stripe(settings):

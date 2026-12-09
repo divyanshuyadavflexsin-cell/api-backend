@@ -229,7 +229,11 @@ class StripeGateway:
     def start_payment(
         self, *, customer_id: str, payment_method_id: str, cents: int, description: str, metadata: dict, key: str
     ) -> dict:
-        """Charges the card now (manual confirmation, so a bank check, "3D Secure", can be asked for)."""
+        """Charges the card now (manual confirmation, so a bank check, "3D Secure", can be asked for).
+
+        Same reason as `create_setup_intent`: the Dashboard may have redirect-based payment methods turned on, and
+        Stripe then refuses to confirm a PaymentIntent with no `return_url` unless redirects are turned off here too
+        (traced live: every `place_order` failed on this, not on the card)."""
         try:
             intent = self.client.v1.payment_intents.create(
                 params={
@@ -242,6 +246,7 @@ class StripeGateway:
                     "confirmation_method": "manual",
                     "confirm": True,
                     "off_session": False,
+                    "automatic_payment_methods": {"enabled": True, "allow_redirects": "never"},
                 },
                 options={"idempotency_key": key},
             )
