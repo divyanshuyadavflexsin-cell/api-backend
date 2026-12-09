@@ -588,6 +588,14 @@ def _next_billing_ts(found) -> int | None:
     return int(end) if end else None
 
 
+def _plain(value) -> dict:
+    """Stripe's metadata is a `StripeObject`, which `dict()` refuses; tests and callers may also pass a plain dict."""
+    if value is None:
+        return {}
+    to_dict = getattr(value, "to_dict", None)
+    return dict(to_dict() if callable(to_dict) else value)
+
+
 def _intent_view(i) -> dict:
     """What the order code needs of a payment: its id, state, amount, owner and, for a bank check, the secret."""
     next_action = getattr(i, "next_action", None)
@@ -597,7 +605,7 @@ def _intent_view(i) -> dict:
         "amount": i.amount,
         "currency": i.currency,
         "customer": getattr(i, "customer", None),
-        "metadata": dict(getattr(i, "metadata", None) or {}),
+        "metadata": _plain(getattr(i, "metadata", None)),
         "client_secret": getattr(i, "client_secret", None),
         "requires_action": i.status == "requires_action" and getattr(next_action, "type", None) == "use_stripe_sdk",
     }

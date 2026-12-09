@@ -257,3 +257,16 @@ def test_a_role_with_subscriptions_but_no_payment_methods_can_use_cards_to_pay_f
     assert api(only_view).get(URL + "payment/setup_intent").status_code == 403  # adding still needs ADD
     other = person(module="Chat", email="u@example.com")
     assert api(other).get(URL + "get/payment_method").status_code == 403
+
+
+def test_intent_view_reads_the_metadata_of_a_real_stripe_object():
+    """Live failure: `dict()` of Stripe's own metadata object raised TypeError after the charge had succeeded."""
+    from stripe import StripeObject
+
+    from apps.payments.payment_gateway import _intent_view
+
+    meta = StripeObject.construct_from({"user": "7", "fp": "abc"}, "sk_test")
+    view = _intent_view(
+        SimpleNamespace(id="pi_1", status="succeeded", amount=5, currency="usd", customer="cus_1", metadata=meta)
+    )
+    assert view["metadata"] == {"user": "7", "fp": "abc"}
