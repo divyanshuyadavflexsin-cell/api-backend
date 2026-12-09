@@ -79,12 +79,21 @@ class StripeGateway:
         self.client = stripe.StripeClient(settings.STRIPE_SECRET_KEY)
 
     def ensure_customer(self, customer_id: str | None, email: str) -> str:
-        """The customer's Stripe id: the saved one while it still exists there, else a new customer."""
+        """The customer's Stripe id: the saved one while it still exists there, else a new customer.
+
+        A saved id Stripe no longer has (deleted on the Stripe side, or left over from a different Stripe account or
+        mode, e.g. a key rotation) is not a gateway failure: treated the same way `find_card` treats a missing card,
+        so a shopper's payment never jams forever on a stale id saved before."""
         try:
             if customer_id:
-                found = self.client.v1.customers.retrieve(customer_id)
-                if not getattr(found, "deleted", False):
-                    return customer_id
+                try:
+                    found = self.client.v1.customers.retrieve(customer_id)
+                    if not getattr(found, "deleted", False):
+                        return customer_id
+                except stripe.InvalidRequestError as error:
+                    if getattr(error, "code", "") != "resource_missing":
+                        raise
+                    log.warning("Stripe customer %s is gone; making a new one", customer_id)
             return self.client.v1.customers.create(params={"email": email}).id
         except stripe.StripeError as error:
             raise _refused(error) from None

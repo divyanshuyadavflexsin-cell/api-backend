@@ -189,6 +189,26 @@ def test_the_stripe_gateway_maps_cards_checks_the_owner_and_hides_stripe_errors(
     assert str(caught.value) == "The payment service is not available. Please try again later."
 
 
+def test_ensure_customer_makes_a_new_one_when_the_saved_id_is_gone_from_stripe(settings):
+    """A `stripe_customer_id` Stripe no longer has (deleted there, or left over from another Stripe account or mode,
+    e.g. a key rotation) must not jam every future payment behind the generic "service not available": one real
+    failure we traced live (a stale saved customer id) was exactly this."""
+    g = gateway(settings)
+
+    def gone(cid):
+        raise stripe.InvalidRequestError("No such customer: 'cus_gone'", param="id", code="resource_missing")
+
+    g.client.v1.customers.retrieve = gone
+    assert g.ensure_customer("cus_gone", "a@b.c") == "cus_new"
+
+    def broken(cid):
+        raise stripe.InvalidRequestError("something else entirely", param="id", code="some_other_code")
+
+    g.client.v1.customers.retrieve = broken
+    with pytest.raises(GatewayError, match="not available"):
+        g.ensure_customer("cus_gone", "a@b.c")
+
+
 def test_without_a_stripe_key_the_cards_say_payments_are_not_set_up(settings):
     settings.STRIPE_SECRET_KEY = ""
     settings.PAYMENT_GATEWAY = "apps.payments.payment_gateway.StripeGateway"
