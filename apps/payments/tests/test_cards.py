@@ -210,7 +210,10 @@ def test_start_payment_turns_off_redirect_based_methods_like_the_setup_intent_do
         key="idem-1",
     )
     assert intent["status"] == "succeeded" and intent["amount"] == 500
-    assert g.client.sent[-1]["automatic_payment_methods"] == {"enabled": True, "allow_redirects": "never"}
+    sent = g.client.sent[-1]
+    assert sent["payment_method_types"] == ["card"]
+    # Stripe refuses these two together (live error: "You may only specify one of these parameters")
+    assert not ("automatic_payment_methods" in sent and "confirmation_method" in sent)
 
 
 def test_ensure_customer_makes_a_new_one_when_the_saved_id_is_gone_from_stripe(settings):

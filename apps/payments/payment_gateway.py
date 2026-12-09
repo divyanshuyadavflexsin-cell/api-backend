@@ -246,7 +246,9 @@ class StripeGateway:
                     "confirmation_method": "manual",
                     "confirm": True,
                     "off_session": False,
-                    "automatic_payment_methods": {"enabled": True, "allow_redirects": "never"},
+                    # Stripe refuses `confirmation_method` together with `automatic_payment_methods`, so card-only
+                    # is named here instead; that also rules out redirect-based methods.
+                    "payment_method_types": ["card"],
                 },
                 options={"idempotency_key": key},
             )
