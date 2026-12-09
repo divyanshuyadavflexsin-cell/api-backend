@@ -71,12 +71,10 @@ def attributes_for_category(*, category_id: int, language_id: int, product_id: i
         attribute_ids = sorted(set(own) | set(used))
 
     records = _build(attribute_ids, language_id, assigned, product_id=product_id)
-    # an attribute already shown under the same name is not offered twice (global attributes win)
     records = _unique_by_name(records)
     dropdown = []
     if not product_id:
         shown = {r["id"] for r in records}
-        shown_names = {r["attribute_name"].lower() for r in records}
         others = (
             Attribute.objects.filter(is_deleted=False, country_id=category.country_id)
             .filter(Q(product__isnull=True))
@@ -84,12 +82,12 @@ def attributes_for_category(*, category_id: int, language_id: int, product_id: i
             .order_by("id")
             .values_list("pk", flat=True)
         )
-        dropdown = [r for r in _build(list(others), language_id, {}) if r["attribute_name"].lower() not in shown_names]
+        dropdown = _build(list(others), language_id, {})
 
     return {
         "category": {"id": category.pk, "attribute_id": [r["id"] for r in records]},
         "records": records,
-        "dropdown": _unique_by_name(dropdown),
+        "dropdown": dropdown,
     }
 
 
@@ -147,10 +145,13 @@ def _build(
 
 
 def _unique_by_name(records: list[dict]) -> list[dict]:
-    seen, out = set(), []
-    for r in records:
-        key = r["attribute_name"].lower()
-        if key not in seen:
-            seen.add(key)
-            out.append(r)
-    return out
+    """A product's own attribute is not offered next to a general one of the same name (the general one wins).
+
+    Two general attributes with one name (say two "Color" lists with different values) are different attributes and
+    both stay: Laravel hid the second, so its values could never be picked.
+    """
+    own_ids = set(
+        Attribute.objects.filter(pk__in=[r["id"] for r in records], product__isnull=False).values_list("pk", flat=True)
+    )
+    general_names = {r["attribute_name"].lower() for r in records if r["id"] not in own_ids}
+    return [r for r in records if r["id"] not in own_ids or r["attribute_name"].lower() not in general_names]

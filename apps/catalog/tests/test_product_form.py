@@ -233,6 +233,23 @@ def test_category_attributes_for_a_new_and_an_existing_product(shop, world):
     )
 
 
+def test_two_attributes_with_one_name_are_both_offered(shop, world):
+    """Two "Color" lists with different values are two attributes: the product form shows both, with their values."""
+    second = attribute(world, "Color")
+    for name in ("Dark Blue", "Light Green"):
+        v = AttributeValue.objects.create(attribute=second, country=world["india"])
+        AttributeValueDescription.objects.create(
+            attribute=second, attribute_value=v, language=world["en"], attribute_value_name=name
+        )
+    CategoryAttribute.objects.create(category=shop["category"], attribute=second)
+    client = api(make_user())
+    records = client.post("/api/v1/category/attributes", {"category_id": shop["category"].pk}, format="json").json()[
+        "records"
+    ]
+    assert [r["id"] for r in records] == [shop["color"].pk, second.pk]
+    assert [v["attribute_value_name"] for v in records[1]["attribute_values"]] == ["Dark Blue", "Light Green"]
+
+
 def test_unlink_an_attribute_from_product_and_category(shop):
     client = api(make_user())
     client.post("/api/v1/product/create", form(shop), format="json")
