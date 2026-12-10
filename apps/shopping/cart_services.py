@@ -250,8 +250,12 @@ def move(owner: Owner, cart_id: int, *, to_saved: bool) -> dict:
     return {"cart_id": cart.pk, "is_saved_for_later": cart.is_saved_for_later}
 
 
-def count(owner: Owner) -> int:
-    """How many lines are in the cart (the badge on the cart icon). Lines saved for later are not counted."""
+def count(owner: Owner, country_id: int | None = None) -> int:
+    """How many lines are in the cart (the badge on the cart icon). Lines saved for later are not counted. With a
+    `country_id`, only the lines of that country's products are counted, as the cart shows only those."""
     model = item_model(owner)
-    has_line = Exists(model.objects.filter(cart_id=OuterRef("pk")))
+    lines = model.objects.filter(cart_id=OuterRef("pk"))
+    if country_id is not None:
+        lines = lines.filter(product__country_id=country_id)
+    has_line = Exists(lines)
     return owner.carts().filter(is_saved_for_later=0).filter(has_line).count()

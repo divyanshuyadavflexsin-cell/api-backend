@@ -167,8 +167,20 @@ def build(
     if only_product:
         carts = [c for c in carts if lines[c.pk].product_id == only_product]
 
+    products = {
+        p.pk: p
+        for p in Product.objects.filter(pk__in={lines[c.pk].product_id for c in carts}, is_deleted=False)
+    }
+    # The cart shows (and checkout charges) only the products of the shopper's country: a line added under another
+    # country stays in the cart and comes back when the shopper returns to that country. A deleted product has no row
+    # here and is kept, as before.
+    carts = [
+        c
+        for c in carts
+        if lines[c.pk].product_id not in products or products[lines[c.pk].product_id].country_id == country_id
+    ]
     product_ids = list({lines[c.pk].product_id for c in carts})
-    products = {p.pk: p for p in Product.objects.filter(pk__in=product_ids, is_deleted=False)}
+    products = {pk: p for pk, p in products.items() if pk in product_ids}
     descriptions = {
         d.product_id: d
         for d in ProductDescription.objects.filter(product_id__in=product_ids, language_id=language_id).order_by("-id")

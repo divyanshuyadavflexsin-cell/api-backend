@@ -197,7 +197,9 @@ def _place(
         customer_id, card_id = _resolve_card(gateway, user, payment_method)
         intent = _pay(gateway, user, customer_id, card_id, cents, fingerprint, probe)
         if intent["requires_action"]:
-            return Outcome(requires_action=True, client_secret=intent["client_secret"], cart_count=_count(user))
+            return Outcome(
+                requires_action=True, client_secret=intent["client_secret"], cart_count=_count(user, country_id)
+            )
         state["paid"] = intent["id"]
 
         try:
@@ -216,8 +218,8 @@ def _place(
         return _outcome(order, user, card_id, offers)
 
 
-def _count(user: User) -> int:
-    return cart_services.count(Owner(user=user))
+def _count(user: User, country_id: int) -> int:
+    return cart_services.count(Owner(user=user), country_id)
 
 
 def _outcome(order: Order, user: User, card_id: str, offers) -> Outcome:
@@ -227,7 +229,7 @@ def _outcome(order: Order, user: User, card_id: str, offers) -> Outcome:
         card_id=card_id,
         recurring=details,
         is_recurring=bool(offers) or bool(details),
-        cart_count=_count(user),
+        cart_count=_count(user, order.country_id),
     )
 
 

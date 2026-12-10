@@ -174,7 +174,7 @@ class CartCountView(_Cart):
         owner = self.owner(request)
         if owner is None:
             return fail(say(NO_OWNER_WRITE, language))
-        return Response({"status": True, "count": service.count(owner), "code": 200})
+        return Response({"status": True, "count": service.count(owner, country_id(request)), "code": 200})
 
 
 class _Move(_Cart):

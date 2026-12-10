@@ -546,3 +546,18 @@ def test_each_store_gets_one_branded_new_products_mail(world, seller, shop, djan
     sent = [m for m in mail.outbox if m.to == ["shop@example.com"]]
     assert len(sent) == 1 and sent[0].subject == "New Products Ordered"
     assert "1 new product" in sent[0].alternatives[0][0] and "Pantheia" in sent[0].alternatives[0][0]
+
+
+def test_an_order_takes_only_the_lines_of_its_country_and_leaves_the_others_in_the_cart(world, seller, shop):
+    india = make_product(world, seller, shop, "India Shirt", price="100", quantity=5, total_quantity=50)
+    panama = make_product(world, seller, shop, "Panama Hat", price="10", quantity=5, total_quantity=50)
+    panama.country_id = 2
+    panama.save(update_fields=["country_id"])
+    me = shopper()
+    client = fill(me, india, 1)
+    call(client, "post", "save-cart", {"product_id": panama.pk, "quantity": 1, "price": "1"}, HTTP_COUNTRY_ID="2")
+    home = address_of(me)
+    body = pay(client, address_id=home.pk)
+    assert body["status"] is True and body["cart_items_count"] == 0  # the Panama line is not in the India badge
+    assert [i.product_id for i in OrderItem.objects.all()] == [india.pk]
+    assert Cart.objects.filter(user=me).count() == 1  # the Panama line waits for the shopper's return
