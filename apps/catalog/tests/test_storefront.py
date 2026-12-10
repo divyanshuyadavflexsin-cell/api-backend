@@ -395,7 +395,7 @@ def test_variant_refuses_bad_input_and_hides_unavailable_products(world, seller,
     draft = product(world, seller, shop, "Draft", status=False)
     ok_pick = {"product_id": draft.pk, "attribute_id": 1, "attribute_value_id": 1}
     assert post("get_variant_by_product", {"attribute": [ok_pick]}).json() == {
-        "status": True, "records": [], "selected": {}, "code": 200,
+        "status": True, "records": [], "selected": {}, "options": [], "code": 200,
     }  # fmt: skip
     assert post("get_variant_by_product").json()["message"] == "The attribute field is required."
     assert post("get_variant_by_product", {"attribute": [{"product_id": 1}]}).json()["message"] == (
@@ -739,6 +739,178 @@ def test_one_picked_value_lists_the_pictures_of_every_combination_that_holds_it(
     # no picture at all (alone or as a combination): the product's own pictures
     assert images((color, blue)) == ["main.png"]
     assert images((color, white), (material, palm)) == ["main.png"]
+
+
+def _mug_with_stock(world, seller, shop, stock):
+    """A mug with Color (Red, White) and Material (Cotton, Palm Fibre); `stock` maps (color, material) to
+    (quantity, status). Returns the product, the two attributes and the four values by name."""
+    p = product(world, seller, shop, "Mug", price="20")
+
+    def make(kind, names):
+        a = Attribute.objects.create(type="dropdown", country=world["india"])
+        AttributeDescription.objects.create(attribute=a, language=world["en"], attribute_name=kind)
+        out = {}
+        for n in names:
+            v = AttributeValue.objects.create(attribute=a, country=world["india"])
+            AttributeValueDescription.objects.create(
+                attribute=a, attribute_value=v, language=world["en"], attribute_value_name=n
+            )
+            ProductAttribute.objects.create(product=p, attribute=a, attribute_value=v)
+            out[n] = v
+        return a, out
+
+    color, colors = make("Color", ["Red", "White"])
+    material, materials = make("Material", ["Cotton", "Palm Fibre"])
+    for (c, m), (quantity, status) in stock.items():
+        inv = ProductAttributeInventory.objects.create(
+            product=p, attribute=color, attribute_value=colors[c], sku=f"{c}-{m}", price="20", quantity=quantity,
+            status=status, country=world["india"],
+        )  # fmt: skip
+        ProductInventoryValue.objects.create(inventory=inv, attribute=color, attribute_value=colors[c])
+        ProductInventoryValue.objects.create(inventory=inv, attribute=material, attribute_value=materials[m])
+    return p, color, material, colors, materials
+
+
+def _options(p, *picks, **kw):
+    body = post(
+        "get_variant_by_product",
+        {"attribute": [{"product_id": p.pk, "attribute_id": a.pk, "attribute_value_id": v.pk} for a, v in picks]},
+        **kw,
+    ).json()
+    assert body["status"] is True
+    return {(o["attribute_name"], o["attribute_value_name"]): o for o in body["options"]}
+
+
+def test_picking_red_tells_the_page_which_materials_are_in_stock_or_switched_off(world, seller, shop):
+    p, color, material, colors, _ = _mug_with_stock(
+        world,
+        seller,
+        shop,
+        {
+            ("Red", "Cotton"): (9, True),  # in stock
+            ("Red", "Palm Fibre"): (0, True),  # sold out
+            ("White", "Cotton"): (4, False),  # the vendor switched it off
+            ("White", "Palm Fibre"): (7, True),
+        },
+    )
+    got = _options(p, (color, colors["Red"]))
+    cotton, palm = got[("Material", "Cotton")], got[("Material", "Palm Fibre")]
+    assert (cotton["available"], cotton["state"], cotton["quantity"], cotton["status"]) == (True, "available", 9, True)
+    assert (palm["available"], palm["state"], palm["quantity"], palm["status"]) == (False, "out_of_stock", 0, True)
+    assert cotton["inventory_id"] and cotton["sku"] == "Red-Cotton" and not cotton["selected"]
+    assert got[("Color", "Red")]["selected"] is True
+
+    # White: its Cotton is switched off by the vendor, so no stock counts and `status` says why
+    white = _options(p, (color, colors["White"]))
+    off = white[("Material", "Cotton")]
+    assert (off["available"], off["state"], off["status"], off["quantity"]) == (False, "inactive", False, 0)
+    assert white[("Material", "Palm Fibre")]["available"] is True
+
+
+def test_every_attribute_is_judged_by_the_picks_of_the_others(world, seller, shop):
+    """Cotton picked first: the Colors are judged with Cotton (Red has it, White's is off). With both picked, each
+    attribute still lists its alternatives (Palm Fibre with Red is sold out)."""
+    p, color, material, colors, materials = _mug_with_stock(
+        world,
+        seller,
+        shop,
+        {("Red", "Cotton"): (9, True), ("Red", "Palm Fibre"): (0, True), ("White", "Cotton"): (4, False)},
+    )
+    got = _options(p, (material, materials["Cotton"]))
+    assert got[("Color", "Red")]["available"] is True and got[("Color", "White")]["state"] == "inactive"
+    both = _options(p, (color, colors["Red"]), (material, materials["Cotton"]))
+    assert both[("Material", "Palm Fibre")]["state"] == "out_of_stock"
+    assert both[("Color", "White")]["state"] == "inactive" and both[("Color", "Red")]["state"] == "available"
+
+
+def test_an_option_no_inventory_row_holds_stays_selectable_and_other_countries_do_not_count(world, seller, shop):
+    p, color, material, colors, _ = _mug_with_stock(world, seller, shop, {("Red", "Cotton"): (9, True)})
+    got = _options(p, (color, colors["Red"]))
+    nothing = got[("Material", "Palm Fibre")]  # the vendor never entered Red + Palm Fibre
+    assert (nothing["state"], nothing["available"], nothing["inventory_id"]) == ("not_tracked", True, None)
+    # the Panama shopper has no stock rows of its own: the product's rows are used, as the variant lookup does
+    assert _options(p, (color, colors["Red"]), HTTP_COUNTRY_ID="2")[("Material", "Cotton")]["available"] is True
+
+
+def test_options_are_empty_for_a_product_without_inventory_or_not_on_sale(world, seller, shop):
+    classic = product(world, seller, shop, "Classic")
+    color = Attribute.objects.create(type="dropdown", country=world["india"])
+    red = AttributeValue.objects.create(attribute=color, country=world["india"])
+    assert _options(classic, (color, red)) == {}
+    draft, d_color, _, d_colors, _ = _mug_with_stock(world, seller, shop, {("Red", "Cotton"): (9, True)})
+    draft.status = False
+    draft.save(update_fields=["status"])
+    assert _options(draft, (d_color, d_colors["Red"])) == {}
+
+
+def _shirt(world, seller, shop, stock):
+    """A shirt with Color (Red, White), Material (Cotton, Palm Fibre) and Size (8, 9); `stock` maps (color, material,
+    size) to (quantity, status). Returns the product, the attributes and the values, all by name."""
+    p = product(world, seller, shop, "Shirt", price="20")
+    attrs, values = {}, {}
+    for kind, names in (("Color", ["Red", "White"]), ("Material", ["Cotton", "Palm Fibre"]), ("Size", ["8", "9"])):
+        a = Attribute.objects.create(type="dropdown", country=world["india"])
+        AttributeDescription.objects.create(attribute=a, language=world["en"], attribute_name=kind)
+        attrs[kind] = a
+        for n in names:
+            v = AttributeValue.objects.create(attribute=a, country=world["india"])
+            AttributeValueDescription.objects.create(
+                attribute=a, attribute_value=v, language=world["en"], attribute_value_name=n
+            )
+            ProductAttribute.objects.create(product=p, attribute=a, attribute_value=v)
+            values[n] = v
+    for combo, (quantity, status) in stock.items():
+        inv = ProductAttributeInventory.objects.create(
+            product=p, attribute=attrs["Color"], attribute_value=values[combo[0]], sku="-".join(combo), price="20",
+            quantity=quantity, status=status, country=world["india"],
+        )  # fmt: skip
+        for kind, name in zip(("Color", "Material", "Size"), combo, strict=True):
+            ProductInventoryValue.objects.create(inventory=inv, attribute=attrs[kind], attribute_value=values[name])
+    return p, attrs, values
+
+
+def test_a_third_attribute_is_judged_by_the_colour_and_material_picked(world, seller, shop):
+    p, attrs, v = _shirt(
+        world,
+        seller,
+        shop,
+        {
+            ("Red", "Cotton", "8"): (20, True),  # in stock
+            ("Red", "Cotton", "9"): (5, True),  # only the reserve is left: sold out
+            ("Red", "Palm Fibre", "8"): (20, False),  # switched off
+            ("Red", "Palm Fibre", "9"): (20, True),
+            ("White", "Cotton", "8"): (20, True),
+            ("White", "Cotton", "9"): (6, True),  # one unit above the reserve
+        },
+    )
+    color, material = (attrs["Color"], v["Red"]), (attrs["Material"], v["Cotton"])
+    sizes = _options(p, color, material)
+    assert (sizes[("Size", "8")]["state"], sizes[("Size", "8")]["sellable_quantity"]) == ("available", 15)
+    assert (sizes[("Size", "9")]["state"], sizes[("Size", "9")]["quantity"]) == ("out_of_stock", 5)
+    assert sizes[("Size", "9")]["available"] is False and sizes[("Size", "9")]["status"] is True
+    # Red + Palm Fibre: size 8 is switched off by the vendor, size 9 is in stock
+    palm = _options(p, color, (attrs["Material"], v["Palm Fibre"]))
+    assert palm[("Size", "8")]["state"] == "inactive" and palm[("Size", "9")]["state"] == "available"
+    # White + Cotton: 6 units is one above the reserve, so 1 can be sold
+    white = _options(p, (attrs["Color"], v["White"]), material)
+    assert (white[("Size", "9")]["available"], white[("Size", "9")]["sellable_quantity"]) == (True, 1)
+    # the Colour alone: the Sizes are judged with that colour only (any material), and Materials with it too
+    red = _options(p, color)
+    assert red[("Size", "8")]["quantity"] == 20 and red[("Size", "9")]["sellable_quantity"] == 15
+    assert red[("Material", "Palm Fibre")]["state"] == "available"
+    # a size picked as well: every attribute still lists its alternatives
+    full = _options(p, color, material, (attrs["Size"], v["9"]))
+    assert full[("Material", "Palm Fibre")]["available"] is True and full[("Color", "White")]["available"] is True
+
+
+def test_the_reserve_of_five_is_kept_back_on_every_option(world, seller, shop):
+    p, color, material, colors, _ = _mug_with_stock(
+        world, seller, shop, {("Red", "Cotton"): (5, True), ("Red", "Palm Fibre"): (6, True)}
+    )
+    got = _options(p, (color, colors["Red"]))
+    cotton, palm = got[("Material", "Cotton")], got[("Material", "Palm Fibre")]
+    assert cotton["state"] == "out_of_stock" and cotton["sellable_quantity"] == 0
+    assert palm["available"] is True and palm["quantity"] == 6 and palm["sellable_quantity"] == 1
 
 
 def test_a_cart_with_one_unavailable_product_keeps_the_offers_of_the_others(world, seller, shop):

@@ -33,7 +33,7 @@ from . import storefront_selectors as sel
 from .models import Product, ProductDescription
 from .storefront_cards import build_cards, review_stats
 from .storefront_detail import product_detail
-from .storefront_variants import Pick, variant_for
+from .storefront_variants import Pick, options_for, variant_for
 
 MAX_VARIANT_PICKS = 8
 SEARCH_TEXT_MAX = 100
@@ -168,10 +168,12 @@ class VariantByProductView(PublicStorefrontView):
             picks.append(Pick(**ids))
         if len({p.product_id for p in picks}) > 1:
             return fail("All attribute rows must belong to the same product.")
-        selected, records = variant_for(
-            picks=picks, language_id=language_id(request), country_id=country_id(request, allow_body=True)
-        )
-        return Response({"status": True, "records": records, "selected": selected, "code": 200})
+        lang, country = language_id(request), country_id(request, allow_body=True)
+        selected, records = variant_for(picks=picks, language_id=lang, country_id=country)
+        # the stock of every option, so the page can hide what is sold out or switched off (a product that is not on
+        # sale has no `selected` and no `records`, and no options either)
+        options = options_for(picks=picks, language_id=lang, country_id=country) if selected or records else []
+        return Response({"status": True, "records": records, "selected": selected, "options": options, "code": 200})
 
 
 class SearchProductView(PublicStorefrontView):

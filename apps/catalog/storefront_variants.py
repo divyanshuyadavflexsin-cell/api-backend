@@ -15,6 +15,7 @@ from .models import (
     AttributeDescription,
     AttributeValueDescription,
     Product,
+    ProductAttribute,
     ProductAttributeInventory,
     ProductAttributeInventoryImage,
     ProductDescription,
@@ -358,3 +359,87 @@ def _variant_for(*, picks: list[Pick], language_id: int, country_id: int) -> tup
         if records:
             return anchor or {}, records
     return _from_inventory(picks, product, language_id=language_id, country_id=country_id, selected=selected_ids)
+
+
+STOCK_RESERVE = 5  # units of every combination that are never sold: it is out of stock at 5 or fewer, as the pages say
+
+
+def _sellable(row: ProductAttributeInventory) -> int:
+    return max((row.quantity or 0) - STOCK_RESERVE, 0)
+
+
+def _stock_summary(rows: list) -> dict:
+    """What a group of inventory rows (the combinations that hold one option) says about that option.
+
+    `status` is False only when the vendor switched every row off. `quantity` is the stock of the rows that are on, and
+    `sellable_quantity` what can be bought of it: each row keeps STOCK_RESERVE units back. `state` tells the page why an
+    option is not for sale: "inactive" (the vendor switched it off) or "out_of_stock" (nothing above the reserve)."""
+    live = [r for r in rows if r.status]
+    quantity = sum(r.quantity or 0 for r in live)
+    sellable = sum(_sellable(r) for r in live)
+    best = next((r for r in live if _sellable(r) > 0), (live or rows)[0])
+    state = "inactive" if not live else "available" if sellable > 0 else "out_of_stock"
+    return {
+        "inventory_id": best.pk,
+        "sku": best.sku,
+        "quantity": quantity,
+        "sellable_quantity": sellable,
+        "status": bool(live),
+        "available": state == "available",
+        "state": state,
+    }
+
+
+def options_for(*, picks: list[Pick], language_id: int, country_id: int) -> list[dict]:
+    """Every option of the product's attributes with its stock, for the values the shopper has picked so far.
+
+    Picking Red answers, for Material: is Red + Cotton in stock, is Red + Palm Fibre in stock, or did the vendor switch
+    it off, so the page can hide it. With Red and Cotton picked, the Sizes are judged the same way (Red + Cotton + each
+    Size), for any number of attributes. Each attribute is judged by the picks of the OTHER attributes, so the
+    attribute the shopper clicked last lists its alternatives too (Red picked: White is judged on its own, or with the
+    Material picked). An option no inventory row holds is "not_tracked": nothing is known against it, so it stays
+    selectable. A product with no inventory at all (classic variants only) answers an empty list."""
+    product_id = picks[0].product_id
+    rows = _inventory_rows(product_id, None)
+    rows = [r for r in rows if r.country_id == country_id] or rows
+    if not rows:
+        return []
+    pairs = list(
+        ProductAttribute.objects.filter(
+            product_id=product_id, is_deleted=False, attribute_value__is_deleted=False
+        ).order_by("id")
+    )
+    attrs, values = _names(language_id, {p.attribute_id for p in pairs}, {p.attribute_value_id for p in pairs})
+    chosen = {p.attribute_id: p.attribute_value_id for p in picks}
+    out, seen = [], set()
+    for pair in pairs:
+        key = (pair.attribute_id, pair.attribute_value_id)
+        if key in seen or pair.attribute_id not in attrs or pair.attribute_value_id not in values:
+            continue
+        seen.add(key)
+        others = [v for a, v in chosen.items() if a != pair.attribute_id]
+        holding = [r for r in rows if _holds(r, [*others, pair.attribute_value_id])]
+        summary = (
+            _stock_summary(holding)
+            if holding
+            else {
+                "inventory_id": None,
+                "sku": None,
+                "quantity": None,
+                "sellable_quantity": None,
+                "status": True,
+                "available": True,
+            }
+            | {"state": "not_tracked"}
+        )
+        out.append(
+            {
+                "attribute_id": pair.attribute_id,
+                "attribute_name": attrs[pair.attribute_id],
+                "attribute_value_id": pair.attribute_value_id,
+                "attribute_value_name": values[pair.attribute_value_id],
+                "selected": chosen.get(pair.attribute_id) == pair.attribute_value_id,
+                **summary,
+            }
+        )
+    return out
