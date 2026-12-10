@@ -376,3 +376,20 @@ def test_an_admin_can_give_a_role_the_staff_member_permission_and_it_is_kept_in_
     saved = Role.objects.get(name="Vendor Administrator")
     staff = next(m for m in json.loads(saved.permission) if m["name"] == "Staff Member")
     assert [a["name"] for a in staff["permission"] if a["is_checked"]] == ["ADD", "VIEW"]
+
+
+def test_a_role_can_carry_order_management_view_and_edit_and_it_opens_the_orders_to_a_vendor(db):
+    """Orders were admin-only: no role could switch "Order Management" on, so a vendor never saw an order."""
+    admin = api(user())
+    body = {"name": "Orders", "permission": json.dumps(perm(ADMIN_MODULES, **{"Order Management": ["VIEW", "EDIT"]}))}
+    assert admin.post("/api/v1/role/create", body, format="json").json()["status"] is True
+    saved = Role.objects.get(name="Orders")
+    on = [m for m in json.loads(saved.permission) if m["is_checked"]]
+    assert [m["name"] for m in on] == ["Order Management"]
+    assert [a["name"] for a in on[0]["permission"]] == ["VIEW", "EDIT"]
+    assert all(a["is_checked"] for a in on[0]["permission"])
+
+    vendor = api(user("vendor", "v@example.com", role=saved.pk, first="Vi"))
+    assert vendor.get("/api/v1/admin/orders/list").status_code == 200
+    nobody = api(vendor_with(Product=["VIEW"]))
+    assert nobody.get("/api/v1/admin/orders/list").status_code == 403

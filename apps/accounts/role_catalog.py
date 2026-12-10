@@ -12,6 +12,7 @@ ADMIN_MODULES: dict[str, tuple[str, ...]] = {
     "Product Attribute": CRUD,
     "Promo Code": CRUD,
     "Subscriptions": CRUD,
+    "Order Management": ("VIEW", "EDIT"),
     "Dashboard": ("VIEW",),
     "Select Marketplace": ("India", "Panama"),
     "Chat": ("VIEW",),
@@ -24,6 +25,7 @@ OTHER_MODULES: dict[str, tuple[str, ...]] = {
     "Staff Member": CRUD,
     "Promo Code": CRUD,
     "Subscriptions": CRUD,
+    "Order Management": ("VIEW", "EDIT"),
     "Dashboard": ("VIEW",),
     "Chat": ("VIEW",),
 }
