@@ -210,10 +210,11 @@ def test_login_locks_the_account_after_ten_failures_and_a_success_resets_the_cou
         shopper_services.check_credentials("sam@example.com", "password1")  # even the right password waits
 
 
-def test_login_is_rate_limited_per_client(world):
+def test_login_is_rate_limited_per_client(world, settings):
     shopper("sam@example.com")
-    codes = [post("user_login", {"email": "sam@example.com", "password": "bad"}).status_code for _ in range(12)]
-    assert codes[:10] == [200] * 10 and 429 in codes[10:]
+    limit = int(settings.REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"]["login"].split("/")[0])
+    codes = [post("user_login", {"email": "sam@example.com", "password": "bad"}).status_code for _ in range(limit + 2)]
+    assert codes[:limit] == [200] * limit and 429 in codes[limit:]
 
 
 def test_login_merges_the_guest_cart_and_lists_and_ignores_a_fake_guest_id(world, django_user_model):

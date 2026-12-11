@@ -191,25 +191,25 @@ REST_FRAMEWORK = {
     "EXCEPTION_HANDLER": "apps.common.api.exception_handler",
     "DEFAULT_AUTHENTICATION_CLASSES": ["apps.authn.authentication.BearerTokenAuthentication"],
     "DEFAULT_THROTTLE_RATES": {
-        "login": "10/min",
-        "password": "10/min",
+        "login": "25/min",
+        "password": "25/min",
         # Storefront (task Phase 0). Per client: the signed-in user, else the IP address.
-        "storefront": "240/min",  # public catalogue reads (home, category, product page, filters)
+        "storefront": "400/min",  # public catalogue reads (home, category, product page, filters)
         "search": "60/min",  # free-text search is the most expensive public call
         "otp": "10/min",  # sending or checking a one-time code (the codes themselves also burn after 5 wrong tries)
         "mail": "5/min",  # anything that sends an e-mail on behalf of an anonymous caller
-        "signup": "20/hour",  # creating accounts
-        "profile": "60/hour",  # a signed-in shopper changing profile, address or pickup details
-        "upload": "30/hour",  # profile pictures
+        "signup": "30/hour",  # creating accounts
+        "profile": "90/hour",  # a signed-in shopper changing profile, address or pickup details
+        "upload": "50/hour",  # profile pictures
         # the public, no-login vendor sign-up form (storefront Phase 6): one applicant's browser posts the whole
         # accumulated form again on every step and on "Previous", so it needs far more headroom than a shopper
         # editing their own profile; it is IP-based (nobody is signed in yet), so one slow tester must not starve
         # the next applicant on the same network either. Traced live 2026-12-11: the shared "profile"/"upload"
         # scopes threw a real applicant out mid-form.
-        "vendor-onboarding": "300/hour",
-        "vendor-upload": "120/hour",  # several required documents, each sometimes redone after a mistake
-        "checkout": "600/hour",  # the checkout page, payment preview and promo code of a signed-in shopper
-        "order": "20/hour",  # placing an order (a charge): a stolen card cannot be tried hundreds of times
+        "vendor-onboarding": "400/hour",
+        "vendor-upload": "220/hour",  # several required documents, each sometimes redone after a mistake
+        "checkout": "900/hour",  # the checkout page, payment preview and promo code of a signed-in shopper
+        "order": "30/hour",  # placing an order (a charge): a stolen card cannot be tried hundreds of times
     },
     # How many reverse proxies sit in front of Django. 0 = trust REMOTE_ADDR only. A wrong (too big) number lets a
     # caller choose their own IP with an `X-Forwarded-For` header and walk around every rate limit. Set it in .env.
