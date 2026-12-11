@@ -235,8 +235,8 @@ def problem_with(user: User, marketplace: int) -> str | None:
     tax = _row_plain(UserTaxDetail, user)
     verify = _row_plain(AccountHolderInformation, user)
     found = _missing(business, REQUIRED_BUSINESS[marketplace], "BusinessForm")
-    if found is None and not (business and business.mobile_verified):
-        found = "BusinessForm: Mobile must be verified with the code we sent"
+    # The phone code is optional, as it was in Laravel (which only needed the field to exist, 0 was accepted).
+    # A proven number is still recorded in `mobile_verified` for the administrators to see.
     found = found or _missing(bank, REQUIRED_BANK[marketplace], "BankDetailsForm")
     if found is None:
         found = _missing(tax, [("tax_payer", "Tax payer")], "TaxForm")

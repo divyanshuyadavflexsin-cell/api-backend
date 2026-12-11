@@ -426,11 +426,9 @@ def test_an_incomplete_application_is_not_submitted():
     assert User.objects.get(pk=user_id).vendor_application_status == "0"
 
 
-def test_the_phone_must_be_proven_and_a_paper_uploaded_before_submitting():
+def test_the_phone_need_not_be_proven_but_a_paper_must_be_uploaded_before_submitting():
     user_id, token = start()
     post(PANAMA, panama_forms(), token)
-    assert "Mobile must be verified" in post(PANAMA, {"final_submit": 1}, token).json()["message"]
-    verify_phone(user_id)
     assert "identity documents" in post(PANAMA, {"final_submit": 1}, token).json()["message"]
     add_paper(token)
     assert post(PANAMA, {"final_submit": 1}, token).json()["status"] is True
