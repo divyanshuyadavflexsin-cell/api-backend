@@ -201,6 +201,13 @@ REST_FRAMEWORK = {
         "signup": "20/hour",  # creating accounts
         "profile": "60/hour",  # a signed-in shopper changing profile, address or pickup details
         "upload": "30/hour",  # profile pictures
+        # the public, no-login vendor sign-up form (storefront Phase 6): one applicant's browser posts the whole
+        # accumulated form again on every step and on "Previous", so it needs far more headroom than a shopper
+        # editing their own profile; it is IP-based (nobody is signed in yet), so one slow tester must not starve
+        # the next applicant on the same network either. Traced live 2026-12-11: the shared "profile"/"upload"
+        # scopes threw a real applicant out mid-form.
+        "vendor-onboarding": "300/hour",
+        "vendor-upload": "120/hour",  # several required documents, each sometimes redone after a mistake
         "checkout": "600/hour",  # the checkout page, payment preview and promo code of a signed-in shopper
         "order": "20/hour",  # placing an order (a charge): a stolen card cannot be tried hundreds of times
     },

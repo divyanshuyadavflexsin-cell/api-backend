@@ -52,7 +52,7 @@ class _Applicant(APIView):
     authentication_classes = [OptionalBearerTokenAuthentication]
     parser_classes = [JSONParser, MultiPartParser, FormParser]
     throttle_classes = [ScopedRateThrottle]
-    throttle_scope = "profile"
+    throttle_scope = "vendor-onboarding"
 
 
 class _OpenForm(_Applicant):
@@ -234,7 +234,7 @@ class VerifyIfscView(_Applicant):
 class DocumentUploadView(_OpenForm):
     """POST vendor-document-upload (multipart: document_type, document)."""
 
-    throttle_scope = "upload"
+    throttle_scope = "vendor-upload"
 
     def post(self, request):
         language = _lang(request)
